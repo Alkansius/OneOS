@@ -22,6 +22,31 @@ if command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.wm.preferences button-layout ':' 2>/dev/null || true
 fi
 
+launch_mod() {
+    name="$1"
+    bin=""
+    if command -v "$name" >/dev/null 2>&1; then
+        bin="$(command -v "$name")"
+    elif [ -x "/workspace/build/bin/${name}" ]; then
+        bin="/workspace/build/bin/${name}"
+    fi
+    [ -n "$bin" ] || return 0
+    (
+        while [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ]; do
+            if command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x "$name" >/dev/null 2>&1; then
+                sleep 1
+                continue
+            fi
+            "$bin" >>"/tmp/${name}.log" 2>&1
+            [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ] || break
+            sleep 0.4
+        done
+    ) &
+}
+
+# Start OneOS Home first so org.freedesktop.Notifications is owned before portals/apps connect
+launch_mod oneos-home
+
 # Start GNOME Keyring (org.freedesktop.secrets) for Wi-Fi, browser & account credentials
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
     gnome-keyring-daemon --start --components=secrets,pkcs11 >/tmp/gnome-keyring.log 2>&1 &
@@ -35,10 +60,15 @@ if command -v gdbus >/dev/null 2>&1; then
         -m org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 || true) &
 fi
 
-# Polkit authentication agent & automount helper (no tray icon)
+# Polkit authentication agent, NetworkManager Secret Agent & automount helper (no tray panel)
 if [ -S /run/dbus/system_bus_socket ]; then
     if [ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]; then
         /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/tmp/polkit-agent.log 2>&1 &
+    fi
+    if command -v nm-applet >/dev/null 2>&1; then
+        gsettings set org.gnome.nm-applet disable-disconnected-notifications true 2>/dev/null || true
+        gsettings set org.gnome.nm-applet disable-connected-notifications true 2>/dev/null || true
+        nm-applet --indicator >/tmp/nm-applet.log 2>&1 &
     fi
     if command -v udiskie >/dev/null 2>&1; then
         udiskie --automount --no-tray >/tmp/udiskie.log 2>&1 &
@@ -69,27 +99,5 @@ if [ -x "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/displays.sh" ]; then
     "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/displays.sh" >/tmp/eon-displays.log 2>&1 || true
 fi
 
-launch_mod() {
-    name="$1"
-    bin=""
-    if command -v "$name" >/dev/null 2>&1; then
-        bin="$(command -v "$name")"
-    elif [ -x "/workspace/build/bin/${name}" ]; then
-        bin="/workspace/build/bin/${name}"
-    fi
-    [ -n "$bin" ] || return 0
-    (
-        while [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ]; do
-            if command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x "$name" >/dev/null 2>&1; then
-                sleep 1
-                continue
-            fi
-            "$bin" >>"/tmp/${name}.log" 2>&1
-            [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ] || break
-            sleep 0.4
-        done
-    ) &
-}
-
-# OneOS Home: sole desktop shell daemon (wallpaper + iPhone-style app grid + Spotlight + GSettings sync)
-launch_mod oneos-home
+# Phone pairing, calls & notification sync daemon
+launch_mod eon-connect

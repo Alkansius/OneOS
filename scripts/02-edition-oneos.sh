@@ -67,16 +67,20 @@ chroot_exec apk add --no-cache \
     xdg-desktop-portal \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-wlr \
+    network-manager-applet \
     polkit-gnome \
     gnome-keyring \
     gnome-keyring-pam \
     xdg-user-dirs \
     xdg-utils \
     desktop-file-utils \
+    openssh-client \
     wl-clipboard \
     clipman \
     grim \
     slurp \
+    libnotify \
+    sound-theme-freedesktop \
     swayidle \
     wlopm \
     brightnessctl \
@@ -104,6 +108,7 @@ chroot_exec apk add --no-cache \
     gvfs-fuse \
     gvfs-mtp \
     gvfs-gphoto2 \
+    gvfs-afc \
     gvfs-smb \
     udisks2 \
     udiskie \

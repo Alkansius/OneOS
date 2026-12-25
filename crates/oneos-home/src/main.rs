@@ -10,6 +10,7 @@
 
 mod mpris;
 mod notif_dbus;
+mod pills;
 mod resources;
 mod right_frame;
 mod ring;
@@ -40,6 +41,7 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
+use pills::QuickPillsBox;
 use resources::ResourceWidgetBox;
 use right_frame::RightFrameBox;
 use ring::{HOME_RING_SIZE, HomeRingKind, HomeRingOverlay, TileMask};
@@ -144,6 +146,7 @@ struct HomeGrid {
     entries: Rc<RefCell<Vec<AppEntry>>>,
     resources: ResourceWidgetBox,
     right_frame: RightFrameBox,
+    quick_pills: QuickPillsBox,
     top_strip_box: gtk4::Box,
     widgets_grid: Grid,
     split_header: gtk4::Box,
@@ -1106,6 +1109,7 @@ impl HomeGrid {
         let resources = ResourceWidgetBox::new();
         let latest_wins = Rc::new(RefCell::new(Vec::new()));
         let right_frame = RightFrameBox::new(tracker.clone(), Rc::clone(&latest_wins));
+        let quick_pills = QuickPillsBox::new();
 
         // 3:4 pinned frosted EON OS widget frames aligned with the 7-column app grid
         let widgets_grid = Grid::new();
@@ -1200,6 +1204,7 @@ impl HomeGrid {
             entries: Rc::new(RefCell::new(Vec::new())),
             resources,
             right_frame,
+            quick_pills,
             top_strip_box: top_strip.container.clone(),
             widgets_grid,
             split_header,
@@ -1364,6 +1369,7 @@ impl HomeGrid {
         match next {
             SplitPickerSide::None => {
                 self.top_strip_box.set_visible(true);
+                self.quick_pills.set_visible(true);
                 self.widgets_grid.set_visible(true);
                 self.split_header.set_visible(false);
                 self.split_spacer_left.set_visible(false);
@@ -1382,6 +1388,7 @@ impl HomeGrid {
             }
             SplitPickerSide::Left | SplitPickerSide::Right => {
                 self.top_strip_box.set_visible(false);
+                self.quick_pills.set_visible(false);
                 self.widgets_grid.set_visible(false);
                 self.split_header.set_visible(true);
                 self.split_spacer_left.set_visible(next == SplitPickerSide::Right);
@@ -1418,6 +1425,7 @@ impl HomeGrid {
             entry.ring.queue_redraw();
         }
         self.resources.queue_redraw();
+        self.quick_pills.queue_redraw();
     }
 
     fn build_tile(
@@ -1808,14 +1816,20 @@ impl HomeGrid {
         });
     }
 
-    fn widget(&self) -> gtk4::Box {
+    fn widget(&self) -> Overlay {
         let root = gtk4::Box::new(Orientation::Vertical, 0);
         root.add_css_class("oneos-home-scrim");
         root.set_hexpand(true);
         root.set_vexpand(true);
         root.append(&self.top_strip_box);
         root.append(&self.split_row);
-        root
+
+        let overlay = Overlay::new();
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
+        overlay.set_child(Some(&root));
+        overlay.add_overlay(self.quick_pills.widget());
+        overlay
     }
 }
 
@@ -2024,10 +2038,16 @@ fn build_ui(app: &adw::Application) {
         // Live Notifications D-Bus server & EON OS MPRIS media player in the right frame
         grid.right_frame.start_services();
 
-        // 3s lightweight top-strip telemetry update
+        // Initial telemetry sync + 2s live update for top strip & vertical Volume/Brightness pills
+        let initial_snap = TelemetrySnapshot::collect();
+        strip.apply(&initial_snap);
+        grid.quick_pills.apply_telemetry(&initial_snap);
         let strip_poll = strip.clone();
-        glib::timeout_add_local(Duration::from_secs(3), move || {
-            strip_poll.apply(&TelemetrySnapshot::collect_dock());
+        let pills_poll = grid.quick_pills.clone();
+        glib::timeout_add_local(Duration::from_secs(2), move || {
+            let snap = TelemetrySnapshot::collect();
+            strip_poll.apply(&snap);
+            pills_poll.apply_telemetry(&snap);
             glib::ControlFlow::Continue
         });
 

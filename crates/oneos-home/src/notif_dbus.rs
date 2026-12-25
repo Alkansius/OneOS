@@ -3,9 +3,12 @@
 //! directly into the right frosted desktop frame with action & close signaling.
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 
+use gtk4::gdk_pixbuf::{Colorspace, Pixbuf};
 use gtk4::gio;
+use gtk4::glib;
 use gtk4::glib::prelude::ToVariant;
 
 #[derive(Clone)]
@@ -92,6 +95,47 @@ const INTROSPECTION_XML: &str = r#"
 </node>
 "#;
 
+fn save_image_data_hint(val: &glib::Variant, notif_id: u32) -> Option<String> {
+    if val.n_children() != 7 {
+        return None;
+    }
+    let width = val.child_value(0).get::<i32>()?;
+    let height = val.child_value(1).get::<i32>()?;
+    let rowstride = val.child_value(2).get::<i32>()?;
+    let has_alpha = val.child_value(3).get::<bool>()?;
+    let bits_per_sample = val.child_value(4).get::<i32>()?;
+    let channels = val.child_value(5).get::<i32>()?;
+    let expected_channels = if has_alpha { 4 } else { 3 };
+    if !(1..=1024).contains(&width)
+        || !(1..=1024).contains(&height)
+        || bits_per_sample != 8
+        || channels != expected_channels
+        || rowstride < width * channels
+    {
+        return None;
+    }
+    let min_len = ((height - 1) * rowstride + width * channels) as usize;
+    let raw_v = val.child_value(6);
+    let data = raw_v.fixed_array::<u8>().ok()?;
+    if data.len() < min_len {
+        return None;
+    }
+    let bytes = glib::Bytes::from(data);
+    let pb = Pixbuf::from_bytes(
+        &bytes,
+        Colorspace::Rgb,
+        has_alpha,
+        bits_per_sample,
+        width,
+        height,
+        rowstride,
+    );
+    let base_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
+    let dest = format!("{base_dir}/oneos-notif-img-{notif_id}.png");
+    pb.savev(&dest, "png", &[]).ok()?;
+    Some(dest)
+}
+
 pub fn start_dbus_server<F, G>(on_notify: F, on_close: G)
 where
     F: Fn(NotifItem) + 'static,
@@ -126,8 +170,13 @@ where
                     move |_conn, _sender, _obj_path, _iface, method, params, invocation| {
                         match method {
                             "GetCapabilities" => {
-                                let caps: Vec<&str> =
-                                    vec!["actions", "body", "body-markup", "persistence"];
+                                let caps: Vec<&str> = vec![
+                                    "actions",
+                                    "body",
+                                    "body-markup",
+                                    "icon-static",
+                                    "persistence",
+                                ];
                                 invocation.return_value(Some(&(caps,).to_variant()));
                             }
                             "GetServerInformation" => {
@@ -184,6 +233,7 @@ where
                                 let mut hint_icon: Option<String> = None;
                                 let mut hint_image: Option<String> = None;
                                 let mut hint_desktop: Option<String> = None;
+                                let mut raw_image_data: Option<glib::Variant> = None;
                                 for idx in 0..hints.n_children() {
                                     let entry = hints.child_value(idx);
                                     if entry.n_children() >= 2
@@ -191,6 +241,10 @@ where
                                     {
                                         let v_wrap = entry.child_value(1);
                                         let inner = v_wrap.as_variant().unwrap_or(v_wrap);
+                                        if k == "image-data" || k == "icon_data" {
+                                            raw_image_data = Some(inner);
+                                            continue;
+                                        }
                                         if let Some(s) = inner.get::<String>() {
                                             let s = s.trim().to_string();
                                             if !s.is_empty() {
@@ -212,8 +266,6 @@ where
                                 } else {
                                     hint_icon.or_else(|| hint_desktop.clone())
                                 };
-                                let resolved_avatar = hint_image
-                                    .map(|p| p.strip_prefix("file://").unwrap_or(&p).to_string());
 
                                 let id = if replaces_id != 0 {
                                     replaces_id
@@ -222,6 +274,16 @@ where
                                     next_id_cb.set(cur.wrapping_add(1).max(1));
                                     cur
                                 };
+
+                                let mut resolved_avatar = hint_image
+                                    .map(|p| p.strip_prefix("file://").unwrap_or(&p).to_string());
+                                if resolved_avatar
+                                    .as_deref()
+                                    .is_none_or(|p| !Path::new(p).is_file())
+                                    && let Some(ref img_v) = raw_image_data
+                                {
+                                    resolved_avatar = save_image_data_hint(img_v, id);
+                                }
 
                                 if !is_suppressed_network_notif(&app_name, &summary, &body)
                                     && (!summary.trim().is_empty() || !body.trim().is_empty())

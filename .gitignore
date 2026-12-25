@@ -13,3 +13,4 @@ __pycache__/
 *.log
 /.local/
 /.dbus/
+/config/eon-de/connect-identity.json

@@ -152,11 +152,17 @@ chroot_exec apk add --no-cache \
     networkmanager-cli \
     networkmanager-tui \
     networkmanager-wifi \
+    networkmanager-bluetooth \
+    networkmanager-dnsmasq \
     pciutils \
     usbutils \
+    util-linux-misc \
     wireless-regdb \
     bluez \
     bluez-openrc \
+    bluez-firmware \
+    bluez-obexd \
+    bluez-hid2hci \
     upower \
     upower-udev \
     power-profiles-daemon \
@@ -166,6 +172,7 @@ chroot_exec apk add --no-cache \
     pipewire-alsa \
     pipewire-spa-bluez \
     wireplumber \
+    wireplumber-logind \
     flatpak \
     xdg-desktop-portal \
     xdg-desktop-portal-gtk \
@@ -687,6 +694,7 @@ start() {
 
     if command -v rfkill >/dev/null 2>&1; then
         rfkill unblock wifi >/dev/null 2>&1 || true
+        rfkill unblock bluetooth >/dev/null 2>&1 || true
     fi
     eend 0
 }
@@ -828,6 +836,11 @@ add_rc_service elogind default
 add_rc_service polkit default
 add_rc_service networkmanager default
 add_rc_service bluetooth default
+cat > "${ROOTFS}/etc/conf.d/bluetooth" <<'EOF'
+rc_need="dbus"
+rc_after="udev-settle hwdrivers modules eon-hw-ready"
+EOF
+chmod 0644 "${ROOTFS}/etc/conf.d/bluetooth"
 if [ -d "${ROOTFS}/etc/bluetooth" ]; then
     cat > "${ROOTFS}/etc/bluetooth/main.conf" <<'EOF'
 [General]
@@ -997,7 +1010,7 @@ polkit.addRule(function(action, subject) {
     )) {
         return polkit.Result.YES;
     }
-    if (subject.user === "cosmic-greeter" && (
+    if ((subject.user === "eon-greeter" || subject.user === "cosmic-greeter") && (
         action.id.indexOf("org.freedesktop.login1.power-off") === 0 ||
         action.id.indexOf("org.freedesktop.login1.reboot") === 0 ||
         action.id.indexOf("org.freedesktop.login1.suspend") === 0

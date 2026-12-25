@@ -478,3 +478,19 @@ button.oneos-split-search-btn:hover {
     background-color: rgba(255, 255, 255, 0.16);
     border-color: @eon_accent;
 }
+
+/* Vertical frosted-glass Volume & Brightness pills beneath the top-right status icons */
+.oneos-quick-pills {
+    margin-top: 46px;
+    margin-right: 18px;
+}
+
+.oneos-vert-pill {
+    border-radius: 999px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+.oneos-pill-icon {
+    color: rgba(248, 250, 252, 0.94);
+    -gtk-icon-style: symbolic;
+}
