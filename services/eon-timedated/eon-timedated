@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""Eon OS org.freedesktop.timedate1 D-Bus daemon for Alpine Linux + OpenRC.
+
+Provides full compatibility with COSMIC Settings (timedate1_zbus) and standard
+freedesktop timedate1 clients without requiring systemd-timedated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import errno
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+DBUS_NAME = "org.freedesktop.timedate1"
+DBUS_PATH = "/org/freedesktop/timedate1"
+DBUS_IFACE = "org.freedesktop.timedate1"
+
+INTROSPECTION_XML = """\
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/freedesktop/timedate1">
+  <interface name="org.freedesktop.timedate1">
+    <method name="ListTimezones">
+      <arg name="timezones" type="as" direction="out"/>
+    </method>
+    <method name="SetTime">
+      <arg name="usec_utc" type="x" direction="in"/>
+      <arg name="relative" type="b" direction="in"/>
+      <arg name="interactive" type="b" direction="in"/>
+    </method>
+    <method name="SetTimezone">
+      <arg name="timezone" type="s" direction="in"/>
+      <arg name="interactive" type="b" direction="in"/>
+    </method>
+    <method name="SetLocalRTC">
+      <arg name="local_rtc" type="b" direction="in"/>
+      <arg name="fix_system" type="b" direction="in"/>
+      <arg name="interactive" type="b" direction="in"/>
+    </method>
+    <method name="SetNTP">
+      <arg name="use_ntp" type="b" direction="in"/>
+      <arg name="interactive" type="b" direction="in"/>
+    </method>
+    <property name="Timezone" type="s" access="read"/>
+    <property name="LocalRTC" type="b" access="read"/>
+    <property name="CanNTP" type="b" access="read"/>
+    <property name="NTP" type="b" access="read"/>
+    <property name="NTPSynchronized" type="b" access="read"/>
+    <property name="TimeUSec" type="t" access="read"/>
+    <property name="RTCTimeUSec" type="t" access="read"/>
+  </interface>
+</node>
+"""
+
+NTP_SERVICE_CANDIDATES = ("chronyd", "openntpd", "ntpd-rs", "ntpd")
+SKIP_TOP_DIRS = frozenset({"posix", "right"})
+SKIP_FILES = frozenset({
+    "leapseconds",
+    "posixrules",
+    "tzdata.zi",
+    "zonenow.tab",
+    "zone.tab",
+    "zone1970.tab",
+    "iso3166.tab",
+    "leap-seconds.list",
+    "SECURITY",
+    "+VERSION",
+})
+VALID_TZ_RE = re.compile(r"^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$")
+
+
+class _Timex(ctypes.Structure):
+    _fields_ = [
+        ("modes", ctypes.c_uint),
+        ("offset", ctypes.c_long),
+        ("freq", ctypes.c_long),
+        ("maxerror", ctypes.c_long),
+        ("esterror", ctypes.c_long),
+        ("status", ctypes.c_int),
+        ("constant", ctypes.c_long),
+        ("precision", ctypes.c_long),
+        ("tolerance", ctypes.c_long),
+        ("tv_sec", ctypes.c_long),
+        ("tv_usec", ctypes.c_long),
+        ("tick", ctypes.c_long),
+        ("ppsfreq", ctypes.c_long),
+        ("jitter", ctypes.c_long),
+        ("shift", ctypes.c_int),
+        ("stabil", ctypes.c_long),
+        ("jitcnt", ctypes.c_long),
+        ("calcnt", ctypes.c_long),
+        ("errcnt", ctypes.c_long),
+        ("stbcnt", ctypes.c_long),
+        ("tai", ctypes.c_int),
+        ("_pad", ctypes.c_int * 11),
+    ]
+
+
+class _Timespec(ctypes.Structure):
+    _fields_ = [
+        ("tv_sec", ctypes.c_long),
+        ("tv_nsec", ctypes.c_long),
+    ]
+
+
+def _load_libc() -> ctypes.CDLL | None:
+    for candidate in (None, "libc.musl-x86_64.so.1", "libc.so.6"):
+        try:
+            return ctypes.CDLL(candidate, use_errno=True)
+        except OSError:
+            continue
+    return None
+
+
+def kernel_ntp_synchronized() -> bool:
+    """Return True if the kernel clock is marked synchronized via adjtimex(2)."""
+    libc = _load_libc()
+    if libc is None or not hasattr(libc, "adjtimex"):
+        return False
+    tx = _Timex()
+    tx.modes = 0
+    try:
+        rc = libc.adjtimex(ctypes.byref(tx))
+    except OSError:
+        return False
+    if rc < 0:
+        return False
+    # STA_UNSYNC (0x0040) is cleared when kernel time is synchronized; TIME_ERROR is 5.
+    sta_unsync = 0x0040
+    time_error = 5
+    return rc != time_error and (tx.status & sta_unsync) == 0
+
+
+def set_system_clock_usec(usec_utc: int, relative: bool) -> None:
+    """Set CLOCK_REALTIME in UTC microseconds via clock_settime(2)."""
+    libc = _load_libc()
+    if libc is None or not hasattr(libc, "clock_settime"):
+        raise OSError(errno.ENOSYS, "clock_settime unavailable")
+    if relative:
+        target_usec = int(time.time() * 1_000_000) + int(usec_utc)
+    else:
+        target_usec = int(usec_utc)
+    if target_usec < 0:
+        raise ValueError("Target timestamp cannot be negative")
+    ts = _Timespec(
+        tv_sec=target_usec // 1_000_000,
+        tv_nsec=(target_usec % 1_000_000) * 1000,
+    )
+    clock_realtime = 0
+    rc = libc.clock_settime(clock_realtime, ctypes.byref(ts))
+    if rc != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+class TimeDateBackend:
+    """Testable system backend for timezone, RTC, and OpenRC NTP management."""
+
+    def __init__(
+        self,
+        *,
+        zoneinfo_dir: Path = Path("/usr/share/zoneinfo"),
+        localtime_path: Path = Path("/etc/localtime"),
+        timezone_file: Path = Path("/etc/timezone"),
+        hwclock_conf: Path = Path("/etc/conf.d/hwclock"),
+        initd_dir: Path = Path("/etc/init.d"),
+        runlevel_default_dir: Path = Path("/etc/runlevels/default"),
+        rtc_epoch_path: Path = Path("/sys/class/rtc/rtc0/since_epoch"),
+        runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    ) -> None:
+        self.zoneinfo_dir = zoneinfo_dir
+        self.localtime_path = localtime_path
+        self.timezone_file = timezone_file
+        self.hwclock_conf = hwclock_conf
+        self.initd_dir = initd_dir
+        self.runlevel_default_dir = runlevel_default_dir
+        self.rtc_epoch_path = rtc_epoch_path
+        self._runner = runner or self._default_runner
+
+    @staticmethod
+    def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(cmd, check=False, capture_output=True, text=True)
+
+    def _is_valid_zoneinfo_file(self, tz: str) -> Path | None:
+        if not tz or tz.startswith("/") or ".." in tz.split("/") or not VALID_TZ_RE.match(tz):
+            return None
+        try:
+            base = self.zoneinfo_dir.resolve(strict=True)
+            candidate = (self.zoneinfo_dir / tz).resolve(strict=True)
+        except OSError:
+            return None
+        if candidate == base or base not in candidate.parents:
+            return None
+        if not candidate.is_file():
+            return None
+        return candidate
+
+    def list_timezones(self) -> list[str]:
+        """Return a sorted list of valid IANA timezones installed on the system."""
+        zones: set[str] = set()
+        for tab_name in ("zone1970.tab", "zone.tab"):
+            tab_path = self.zoneinfo_dir / tab_name
+            if tab_path.is_file():
+                try:
+                    for raw_line in tab_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        line = raw_line.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        parts = line.split("\t")
+                        if len(parts) >= 3:
+                            tz = parts[2].strip()
+                            if self._is_valid_zoneinfo_file(tz) is not None:
+                                zones.add(tz)
+                except OSError:
+                    pass
+                if zones:
+                    break
+
+        # Fallback: scan zoneinfo directory if tab files are absent.
+        if not zones and self.zoneinfo_dir.is_dir():
+            for root, dirs, files in os.walk(self.zoneinfo_dir):
+                rel = Path(root).relative_to(self.zoneinfo_dir)
+                if rel == Path("."):
+                    dirs[:] = sorted(d for d in dirs if d not in SKIP_TOP_DIRS)
+                for fname in files:
+                    if fname in SKIP_FILES or fname.endswith((".tab", ".list")):
+                        continue
+                    tz = str(rel / fname) if rel != Path(".") else fname
+                    if ("/" in tz or tz == "UTC") and self._is_valid_zoneinfo_file(tz) is not None:
+                        zones.add(tz)
+
+        if self._is_valid_zoneinfo_file("UTC") is not None:
+            zones.add("UTC")
+
+        current = self.get_timezone()
+        if current and self._is_valid_zoneinfo_file(current) is not None:
+            zones.add(current)
+
+        return sorted(zones)
+
+    def get_timezone(self) -> str:
+        """Read current system timezone from /etc/localtime symlink or /etc/timezone."""
+        try:
+            if self.localtime_path.is_symlink():
+                raw_target = os.readlink(self.localtime_path)
+                if "zoneinfo/" in raw_target:
+                    tz = raw_target.split("zoneinfo/", 1)[1].strip().lstrip("/")
+                    if self._is_valid_zoneinfo_file(tz) is not None:
+                        return tz
+        except OSError:
+            pass
+
+        try:
+            if self.timezone_file.is_file():
+                tz = self.timezone_file.read_text(encoding="utf-8", errors="ignore").strip()
+                if self._is_valid_zoneinfo_file(tz) is not None:
+                    return tz
+        except OSError:
+            pass
+
+        return "UTC"
+
+    def set_timezone(self, timezone: str) -> str:
+        """Atomically update /etc/localtime symlink and /etc/timezone."""
+        tz = timezone.strip()
+        if not tz:
+            tz = "UTC"
+        if self._is_valid_zoneinfo_file(tz) is None:
+            raise ValueError(f"Invalid timezone: {timezone!r}")
+
+        target_link = str(self.zoneinfo_dir / tz)
+        self.localtime_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_link = self.localtime_path.parent / f".localtime.eon.{os.getpid()}.{time.time_ns()}"
+        try:
+            os.symlink(target_link, tmp_link)
+            os.replace(tmp_link, self.localtime_path)
+        finally:
+            if tmp_link.is_symlink() or tmp_link.exists():
+                try:
+                    tmp_link.unlink()
+                except OSError:
+                    pass
+
+        self.timezone_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_tz = tempfile.mkstemp(prefix=".timezone.eon.", dir=str(self.timezone_file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(f"{tz}\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_tz, 0o644)
+            os.replace(tmp_tz, self.timezone_file)
+        finally:
+            if os.path.exists(tmp_tz):
+                try:
+                    os.unlink(tmp_tz)
+                except OSError:
+                    pass
+
+        return tz
+
+    def get_local_rtc(self) -> bool:
+        """Return True if /etc/conf.d/hwclock configures clock="local"."""
+        try:
+            if not self.hwclock_conf.is_file():
+                return False
+            for raw_line in self.hwclock_conf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                m = re.match(r'^clock\s*=\s*["\']?(local|UTC)["\']?', line, re.IGNORECASE)
+                if m:
+                    return m.group(1).lower() == "local"
+        except OSError:
+            pass
+        return False
+
+    def set_local_rtc(self, local_rtc: bool, fix_system: bool = False) -> None:
+        """Persist hardware clock mode in /etc/conf.d/hwclock and sync hwclock."""
+        value = "local" if local_rtc else "UTC"
+        self.hwclock_conf.parent.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = []
+        replaced = False
+        if self.hwclock_conf.is_file():
+            for raw_line in self.hwclock_conf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if re.match(r"^\s*clock\s*=", raw_line):
+                    lines.append(f'clock="{value}"')
+                    replaced = True
+                else:
+                    lines.append(raw_line)
+        if not replaced:
+            lines.append(f'clock="{value}"')
+        content = "\n".join(lines).rstrip("\n") + "\n"
+        fd, tmp_conf = tempfile.mkstemp(prefix=".hwclock.eon.", dir=str(self.hwclock_conf.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_conf, 0o644)
+            os.replace(tmp_conf, self.hwclock_conf)
+        finally:
+            if os.path.exists(tmp_conf):
+                try:
+                    os.unlink(tmp_conf)
+                except OSError:
+                    pass
+
+        if shutil.which("hwclock"):
+            flag = "--localtime" if local_rtc else "--utc"
+            if fix_system:
+                self._runner(["hwclock", "--hctosys", flag])
+            else:
+                self._runner(["hwclock", "--systohc", flag])
+
+    def detect_ntp_service(self) -> str | None:
+        for svc in NTP_SERVICE_CANDIDATES:
+            init_script = self.initd_dir / svc
+            if init_script.is_file() and os.access(init_script, os.X_OK):
+                return svc
+        return None
+
+    def can_ntp(self) -> bool:
+        return self.detect_ntp_service() is not None
+
+    def get_ntp_enabled(self) -> bool:
+        svc = self.detect_ntp_service()
+        if not svc:
+            return False
+        if (self.runlevel_default_dir / svc).exists():
+            return True
+        if shutil.which("rc-service"):
+            res = self._runner(["rc-service", svc, "status"])
+            return res.returncode == 0
+        return False
+
+    def set_ntp(self, use_ntp: bool) -> bool:
+        svc = self.detect_ntp_service()
+        if not svc:
+            raise RuntimeError("No NTP service (chronyd/ntpd) is installed")
+        if use_ntp:
+            if shutil.which("rc-update"):
+                self._runner(["rc-update", "add", svc, "default"])
+            if shutil.which("rc-service"):
+                self._runner(["rc-service", svc, "start"])
+        else:
+            if shutil.which("rc-service"):
+                self._runner(["rc-service", svc, "stop"])
+            if shutil.which("rc-update"):
+                self._runner(["rc-update", "del", svc, "default"])
+        return use_ntp
+
+    def set_time(self, usec_utc: int, relative: bool) -> None:
+        if self.get_ntp_enabled():
+            raise PermissionError("Automatic time synchronization is enabled")
+        set_system_clock_usec(usec_utc, relative)
+        if shutil.which("hwclock"):
+            flag = "--localtime" if self.get_local_rtc() else "--utc"
+            self._runner(["hwclock", "--systohc", flag])
+
+    def get_time_usec(self) -> int:
+        return int(time.time() * 1_000_000)
+
+    def get_rtc_time_usec(self) -> int:
+        try:
+            if self.rtc_epoch_path.is_file():
+                sec = int(self.rtc_epoch_path.read_text(encoding="utf-8").strip())
+                if sec >= 0:
+                    return sec * 1_000_000
+        except (OSError, ValueError):
+            pass
+        return self.get_time_usec()
+
+
+def _check_polkit(connection, sender: str, action_id: str, interactive: bool) -> bool:
+    """Authorize a D-Bus caller via org.freedesktop.PolicyKit1.Authority."""
+    from gi.repository import Gio, GLib
+
+    # Root callers are always authorized.
+    try:
+        uid_var = connection.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixUser",
+            GLib.Variant("(s)", (sender,)),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        if uid_var.unpack()[0] == 0:
+            return True
+    except GLib.Error:
+        pass
+
+    flags = 1 if interactive else 0  # AllowUserInteraction = 0x1
+    subject = ("system-bus-name", {"name": GLib.Variant("s", sender)})
+    try:
+        result = connection.call_sync(
+            "org.freedesktop.PolicyKit1",
+            "/org/freedesktop/PolicyKit1/Authority",
+            "org.freedesktop.PolicyKit1.Authority",
+            "CheckAuthorization",
+            GLib.Variant(
+                "((sa{sv})sa{ss}us)",
+                (subject, action_id, {}, flags, ""),
+            ),
+            GLib.VariantType("((bba{ss}))"),
+            Gio.DBusCallFlags.NONE,
+            15000,
+            None,
+        )
+        is_authorized, _is_challenge, _details = result.unpack()[0]
+        return bool(is_authorized)
+    except GLib.Error as exc:
+        sys.stderr.write(f"eon-timedated: polkit check failed for {action_id}: {exc}\n")
+        return False
+
+
+def run_daemon(backend: TimeDateBackend) -> int:
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLib", "2.0")
+    from gi.repository import Gio, GLib
+
+    node_info = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
+    iface_info = node_info.interfaces[0]
+    loop = GLib.MainLoop()
+
+    def emit_props_changed(connection, changed: dict[str, GLib.Variant]) -> None:
+        try:
+            connection.emit_signal(
+                None,
+                DBUS_PATH,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                GLib.Variant("(sa{sv}as)", (DBUS_IFACE, changed, [])),
+            )
+        except GLib.Error as exc:
+            sys.stderr.write(f"eon-timedated: failed to emit PropertiesChanged: {exc}\n")
+
+    def on_method_call(
+        connection,
+        sender,
+        _object_path,
+        _interface_name,
+        method_name,
+        parameters,
+        invocation,
+    ) -> None:
+        try:
+            if method_name == "ListTimezones":
+                zones = backend.list_timezones()
+                invocation.return_value(GLib.Variant("(as)", (zones,)))
+                return
+
+            if method_name == "SetTimezone":
+                tz, interactive = parameters.unpack()
+                if not _check_polkit(connection, sender, "org.freedesktop.timedate1.set-timezone", bool(interactive)):
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.AccessDenied",
+                        "Not authorized to change system timezone",
+                    )
+                    return
+                applied = backend.set_timezone(tz)
+                emit_props_changed(connection, {"Timezone": GLib.Variant("s", applied)})
+                invocation.return_value(None)
+                return
+
+            if method_name == "SetNTP":
+                use_ntp, interactive = parameters.unpack()
+                if not _check_polkit(connection, sender, "org.freedesktop.timedate1.set-ntp", bool(interactive)):
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.AccessDenied",
+                        "Not authorized to change NTP configuration",
+                    )
+                    return
+                enabled = backend.set_ntp(bool(use_ntp))
+                emit_props_changed(
+                    connection,
+                    {
+                        "NTP": GLib.Variant("b", enabled),
+                        "NTPSynchronized": GLib.Variant("b", kernel_ntp_synchronized()),
+                    },
+                )
+                invocation.return_value(None)
+                return
+
+            if method_name == "SetLocalRTC":
+                local_rtc, fix_system, interactive = parameters.unpack()
+                if not _check_polkit(connection, sender, "org.freedesktop.timedate1.set-local-rtc", bool(interactive)):
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.AccessDenied",
+                        "Not authorized to change RTC mode",
+                    )
+                    return
+                backend.set_local_rtc(bool(local_rtc), bool(fix_system))
+                emit_props_changed(connection, {"LocalRTC": GLib.Variant("b", bool(local_rtc))})
+                invocation.return_value(None)
+                return
+
+            if method_name == "SetTime":
+                usec_utc, relative, interactive = parameters.unpack()
+                if not _check_polkit(connection, sender, "org.freedesktop.timedate1.set-time", bool(interactive)):
+                    invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.AccessDenied",
+                        "Not authorized to set system time",
+                    )
+                    return
+                backend.set_time(int(usec_utc), bool(relative))
+                invocation.return_value(None)
+                return
+
+            invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                f"Unknown method: {method_name}",
+            )
+        except ValueError as exc:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", str(exc))
+        except PermissionError as exc:
+            invocation.return_dbus_error("org.freedesktop.timedate1.AutomaticTimeSyncEnabled", str(exc))
+        except Exception as exc:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(exc))
+
+    def on_get_property(_connection, _sender, _object_path, _interface_name, property_name):
+        if property_name == "Timezone":
+            return GLib.Variant("s", backend.get_timezone())
+        if property_name == "LocalRTC":
+            return GLib.Variant("b", backend.get_local_rtc())
+        if property_name == "CanNTP":
+            return GLib.Variant("b", backend.can_ntp())
+        if property_name == "NTP":
+            return GLib.Variant("b", backend.get_ntp_enabled())
+        if property_name == "NTPSynchronized":
+            return GLib.Variant("b", kernel_ntp_synchronized())
+        if property_name == "TimeUSec":
+            return GLib.Variant("t", backend.get_time_usec())
+        if property_name == "RTCTimeUSec":
+            return GLib.Variant("t", backend.get_rtc_time_usec())
+        return None
+
+    def on_bus_acquired(connection, _name) -> None:
+        connection.register_object(
+            DBUS_PATH,
+            iface_info,
+            on_method_call,
+            on_get_property,
+            None,
+        )
+
+    def on_name_lost(_connection, _name) -> None:
+        loop.quit()
+
+    owner_id = Gio.bus_own_name(
+        Gio.BusType.SYSTEM,
+        DBUS_NAME,
+        Gio.BusNameOwnerFlags.NONE,
+        on_bus_acquired,
+        None,
+        on_name_lost,
+    )
+
+    def _handle_signal(_signum, _frame) -> None:
+        GLib.idle_add(loop.quit)
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    try:
+        loop.run()
+    finally:
+        Gio.bus_unown_name(owner_id)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Eon OS org.freedesktop.timedate1 D-Bus daemon")
+    parser.add_argument("--status", action="store_true", help="Print current timezone/NTP status and exit")
+    args = parser.parse_args(argv)
+
+    backend = TimeDateBackend()
+    if args.status:
+        zones = backend.list_timezones()
+        print(f"Timezone        : {backend.get_timezone()}")
+        print(f"LocalRTC        : {backend.get_local_rtc()}")
+        print(f"CanNTP          : {backend.can_ntp()}")
+        print(f"NTP             : {backend.get_ntp_enabled()}")
+        print(f"NTPSynchronized : {kernel_ntp_synchronized()}")
+        print(f"KnownTimezones  : {len(zones)}")
+        return 0
+
+    return run_daemon(backend)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

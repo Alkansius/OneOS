@@ -49,7 +49,19 @@ chroot_exec apk add --no-cache \
     alpine-base \
     openrc \
     linux-lts \
-    linux-firmware \
+    amd-ucode \
+    linux-firmware-amd-ucode \
+    linux-firmware-amdgpu \
+    linux-firmware-radeon \
+    linux-firmware-rtl_nic \
+    linux-firmware-rtl_bt \
+    linux-firmware-rtlwifi \
+    linux-firmware-rtw88 \
+    linux-firmware-rtw89 \
+    linux-firmware-brcm \
+    linux-firmware-ath10k \
+    linux-firmware-mediatek \
+    linux-firmware-intel \
     mkinitfs \
     zstd \
     eudev \
@@ -112,14 +124,12 @@ chroot_exec apk add --no-cache \
     mesa-egl \
     mesa-gbm \
     mesa-gl \
-    mesa-vulkan-intel \
     mesa-vulkan-ati \
     mesa-vulkan-swrast \
     libva \
     libva-utils \
-    intel-media-driver \
-    libva-intel-driver \
     mesa-va-gallium \
+    alsa-ucm-conf \
     ffmpeg-libs \
     dav1d \
     gst-plugins-base \
@@ -216,6 +226,8 @@ MUSL_LOCPATH=/usr/share/i18n/locales/musl
 LIBSEAT_BACKEND=logind
 RUST_MIN_STACK=8388608
 MESA_SHADER_CACHE_MAX_SIZE=2G
+LIBVA_DRIVER_NAME=radeonsi
+AMD_VULKAN_ICD=RADV
 MOZ_ENABLE_WAYLAND=1
 ELECTRON_OZONE_PLATFORM_HINT=auto
 EOF
@@ -223,12 +235,14 @@ chmod 0644 "${ROOTFS}/etc/environment"
 
 mkdir -p "${ROOTFS}/etc/profile.d"
 cat > "${ROOTFS}/etc/profile.d/99-eon-env.sh" <<'EOF'
-# Eon OS global runtime defaults for musl/Wayland/GPU shader caching.
+# OneOS global runtime defaults for musl/Wayland/AMD GPU shader caching & VA-API.
 export LANG="${LANG:-en_US.UTF-8}"
 export MUSL_LOCPATH=/usr/share/i18n/locales/musl
 export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
 export RUST_MIN_STACK=8388608
 export MESA_SHADER_CACHE_MAX_SIZE=2G
+export LIBVA_DRIVER_NAME=radeonsi
+export AMD_VULKAN_ICD=RADV
 export MOZ_ENABLE_WAYLAND=1
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 EOF
@@ -427,14 +441,16 @@ quiet: yes
 /OneOS
     protocol: linux
     path: boot():/boot/vmlinuz-lts
+    module_path: boot():/boot/amd-ucode.img
     module_path: boot():/boot/initramfs-lts
-    cmdline: oneos.label=ONEOS quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
+    cmdline: oneos.label=ONEOS amdgpu.dc=1 iommu=pt quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
 
 /OneOS (Verbose Recovery)
     protocol: linux
     path: boot():/boot/vmlinuz-lts
+    module_path: boot():/boot/amd-ucode.img
     module_path: boot():/boot/initramfs-lts
-    cmdline: oneos.label=ONEOS oneos.verbose loglevel=4
+    cmdline: oneos.label=ONEOS amdgpu.dc=1 iommu=pt oneos.verbose loglevel=4
 EOF
 chmod 0644 "${ROOTFS}/boot/limine/limine.conf"
 
@@ -1186,6 +1202,10 @@ chmod 0644 "${ROOTFS}/etc/os-release"
 # Install Fluent icon theme from Alkansius/Fluent-icon-Eon-OS.git (requires GNU coreutils ln -sr / cp -rT)
 if [ -f "${ROOTFS}/usr/share/icons/Fluent/index.theme" ]; then
     log "Fluent icon theme already installed; reusing existing /usr/share/icons/Fluent"
+elif [ -f "${PROJECT_DIR}/build/share/icons/Fluent-dark/index.theme" ]; then
+    log "Installing pre-staged Fluent icon theme from build/share/icons/"
+    rm -rf "${ROOTFS}/usr/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/.Fluent"*
+    cp -a "${PROJECT_DIR}/build/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/"
 else
     rm -rf "${ROOTFS}/tmp/fluent-icon-src" "${ROOTFS}/usr/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/.Fluent"*
     chroot_exec apk add --no-cache --virtual .eon-fluent-deps coreutils

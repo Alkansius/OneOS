@@ -188,8 +188,8 @@ rsync -aHAX --numeric-ids --info=progress2 \
 mkdir -p "${TARGET}/dev" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run" "${TARGET}/tmp" "${TARGET}/mnt" "${TARGET}/media"
 chmod 1777 "${TARGET}/tmp"
 
-progress 72 "Installing Linux 7.3 kernel files to /boot"
-for kfile in vmlinuz-lts config-* System.map-*; do
+progress 72 "Installing Linux 7.3 kernel & AMD microcode files to /boot"
+for kfile in vmlinuz-lts amd-ucode.img config-* System.map-*; do
     for src_f in "${SRC_ROOT%/}/boot/"${kfile}; do
         [ -f "$src_f" ] && [ ! -L "$src_f" ] || continue
         cp -f "$src_f" "${TARGET}/boot/"
@@ -353,6 +353,7 @@ rm -f \
     "${TARGET}/home/"*/Desktop/eon-installer.desktop \
     "${TARGET}/etc/polkit-1/rules.d/52-eon-installer.rules" \
     "${TARGET}/usr/share/mkinitfs/initramfs-eon-live" \
+    "${TARGET}/usr/share/mkinitfs/initramfs-oneos-live" \
     "${TARGET}/etc/mkinitfs/features.d/live.files"
 touch "${TARGET}/etc/eon-installed"
 
@@ -372,10 +373,12 @@ chroot_target dbus-uuidgen --ensure=/etc/machine-id
 [ -x "${TARGET}/etc/init.d/root" ] && chroot_target rc-update add root boot >/dev/null 2>&1 || true
 
 # Configure target user account.
-if [ "$USERNAME" != "eon" ]; then
-    if chroot_target id -u eon >/dev/null 2>&1; then
-        chroot_target userdel -r eon >/dev/null 2>&1 || true
-    fi
+if [ "$USERNAME" != "eon" ] && [ "$USERNAME" != "one" ]; then
+    for live_user in eon one; do
+        if chroot_target id -u "$live_user" >/dev/null 2>&1; then
+            chroot_target userdel -r "$live_user" >/dev/null 2>&1 || true
+        fi
+    done
     chroot_target useradd -m -s /bin/bash -G wheel,users,netdev,video,audio,input,plugdev -c "$FULLNAME" "$USERNAME"
     mkdir -p \
         "${TARGET}/home/${USERNAME}/.config" \
@@ -393,7 +396,7 @@ if [ "$USERNAME" != "eon" ]; then
     chroot_target chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}"
     chroot_target su -s /bin/sh "$USERNAME" -c "HOME=/home/${USERNAME} xdg-user-dirs-update" || true
 else
-    chroot_target usermod -c "$FULLNAME" eon
+    chroot_target usermod -c "$FULLNAME" "$USERNAME"
 fi
 
 printf '%s:%s\nroot:%s\n' "$USERNAME" "$PASSWORD" "$PASSWORD" | chroot_target chpasswd
@@ -409,7 +412,9 @@ if [ -d "${TARGET}/var/lib/cosmic-greeter" ] && chroot_target id -u cosmic-greet
 fi
 
 SESSION_NAME="cosmic"
-if [ ! -f "${TARGET}/usr/share/wayland-sessions/cosmic.desktop" ] && [ -f "${TARGET}/usr/share/wayland-sessions/gnome.desktop" ]; then
+if [ -f "${TARGET}/usr/share/wayland-sessions/oneos.desktop" ]; then
+    SESSION_NAME="oneos"
+elif [ ! -f "${TARGET}/usr/share/wayland-sessions/cosmic.desktop" ] && [ -f "${TARGET}/usr/share/wayland-sessions/gnome.desktop" ]; then
     SESSION_NAME="gnome"
 fi
 
@@ -607,21 +612,28 @@ progress 93 "Installing Limine BIOS + UEFI bootloader"
 
 mkdir -p "${TARGET}/boot/limine" "${TARGET}/boot/EFI/BOOT" "${TARGET}/boot/EFI/eon"
 
+UCODE_LINE=""
+if [ -f "${TARGET}/boot/amd-ucode.img" ]; then
+    UCODE_LINE="    module_path: boot():/amd-ucode.img"
+fi
+
 cat > "${TARGET}/boot/limine/limine.conf" <<EOF
 timeout: 0
 quiet: yes
 
-/Eon OS
+/OneOS
     protocol: linux
     path: boot():/vmlinuz-lts
-    module_path: boot():/initramfs-lts
-    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
+${UCODE_LINE:+${UCODE_LINE}
+}    module_path: boot():/initramfs-lts
+    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
 
-/Eon OS (Verbose Recovery)
+/OneOS (Verbose Recovery)
     protocol: linux
     path: boot():/vmlinuz-lts
-    module_path: boot():/initramfs-lts
-    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw eon.verbose loglevel=4
+${UCODE_LINE:+${UCODE_LINE}
+}    module_path: boot():/initramfs-lts
+    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt eon.verbose loglevel=4
 EOF
 chmod 0644 "${TARGET}/boot/limine/limine.conf"
 
@@ -637,11 +649,11 @@ else
 fi
 
 if [ -d /sys/firmware/efi ] && command -v efibootmgr >/dev/null 2>&1; then
-    # Remove stale Eon OS entries if reinstalling on the same machine.
+    # Remove stale OneOS / Eon OS entries if reinstalling on the same machine.
     while IFS= read -r bootnum; do
         efibootmgr -b "$bootnum" -B >/dev/null 2>&1 || true
-    done < <(efibootmgr 2>/dev/null | awk '/Eon OS/ {sub(/^Boot/, "", $1); sub(/\*.*/, "", $1); print $1}')
-    efibootmgr --create --disk "$DISK" --part 2 --label "Eon OS" --loader '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1 || \
+    done < <(efibootmgr 2>/dev/null | awk '/OneOS|Eon OS/ {sub(/^Boot/, "", $1); sub(/\*.*/, "", $1); print $1}')
+    efibootmgr --create --disk "$DISK" --part 2 --label "OneOS" --loader '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1 || \
         echo "[eon-install] WARNING: efibootmgr could not update UEFI NVRAM (removable fallback \\EFI\\BOOT\\BOOTX64.EFI is present)"
 fi
 

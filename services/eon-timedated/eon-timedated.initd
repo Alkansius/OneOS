@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+supervisor=supervise-daemon
+name="Eon Time & Date Daemon"
+description="D-Bus interface for system timezone and NTP management (org.freedesktop.timedate1)"
+command="/usr/libexec/eon-timedated"
+rc_timeout_stopsec="5"
+
+depend() {
+	need dbus localmount
+	after elogind polkit
+	before cosmic-greeter-daemon cosmic-greeter
+}

@@ -221,6 +221,10 @@ mksquashfs "$ROOTFS" "${ISO_STAGE}/live/rootfs.squashfs" \
 cp "${ROOTFS}/boot/vmlinuz-lts" "${ISO_STAGE}/boot/vmlinuz-lts"
 cp "${ROOTFS}/boot/initramfs-lts" "${ISO_STAGE}/boot/initramfs-lts"
 chmod 0644 "${ISO_STAGE}/boot/initramfs-lts"
+if [ -f "${ROOTFS}/boot/amd-ucode.img" ]; then
+    cp "${ROOTFS}/boot/amd-ucode.img" "${ISO_STAGE}/boot/amd-ucode.img"
+    chmod 0644 "${ISO_STAGE}/boot/amd-ucode.img"
+fi
 cp "${ROOTFS}/boot/limine/limine.conf" "${ISO_STAGE}/boot/limine/limine.conf"
 
 LIMINE_SHARE="${ROOTFS}/usr/share/limine"
