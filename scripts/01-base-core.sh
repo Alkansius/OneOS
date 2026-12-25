@@ -460,23 +460,23 @@ quiet: yes
 EOF
 chmod 0644 "${ROOTFS}/boot/limine/limine.conf"
 
-PLYMOUTH_THEME_DIR="${ROOTFS}/usr/share/plymouth/themes/eon"
+PLYMOUTH_THEME_DIR="${ROOTFS}/usr/share/plymouth/themes/oneos"
 mkdir -p "$PLYMOUTH_THEME_DIR" "${ROOTFS}/etc/plymouth"
 install -m 0644 "${PROJECT_DIR}/Logo.png" "${PLYMOUTH_THEME_DIR}/logo.png"
 
-cat > "${PLYMOUTH_THEME_DIR}/eon.plymouth" <<'EOF'
+cat > "${PLYMOUTH_THEME_DIR}/oneos.plymouth" <<'EOF'
 [Plymouth Theme]
-Name=Eon OS
-Description=Eon OS silent boot splash
+Name=OneOS
+Description=OneOS silent boot splash
 ModuleName=script
 
 [script]
-ImageDir=/usr/share/plymouth/themes/eon
-ScriptFile=/usr/share/plymouth/themes/eon/eon.script
+ImageDir=/usr/share/plymouth/themes/oneos
+ScriptFile=/usr/share/plymouth/themes/oneos/oneos.script
 EOF
-chmod 0644 "${PLYMOUTH_THEME_DIR}/eon.plymouth"
+chmod 0644 "${PLYMOUTH_THEME_DIR}/oneos.plymouth"
 
-cat > "${PLYMOUTH_THEME_DIR}/eon.script" <<'EOF'
+cat > "${PLYMOUTH_THEME_DIR}/oneos.script" <<'EOF'
 Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
 Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
 
@@ -545,18 +545,18 @@ fun quit_callback()
 }
 Plymouth.SetQuitFunction(quit_callback);
 EOF
-chmod 0644 "${PLYMOUTH_THEME_DIR}/eon.script"
+chmod 0644 "${PLYMOUTH_THEME_DIR}/oneos.script"
 
 cat > "${ROOTFS}/etc/plymouth/plymouthd.conf" <<'EOF'
 [Daemon]
-Theme=eon
+Theme=oneos
 ShowDelay=0
 DeviceTimeout=5
 UseSimpledrm=true
 EOF
 chmod 0644 "${ROOTFS}/etc/plymouth/plymouthd.conf"
 
-chroot_exec plymouth-set-default-theme eon
+chroot_exec plymouth-set-default-theme oneos
 
 # OpenRC service wrappers for Plymouth (since Alpine provides plymouth-openrc-plugin).
 mkdir -p "${ROOTFS}/etc/init.d"
@@ -622,7 +622,7 @@ cat > "${ROOTFS}/etc/mkinitfs/features.d/plymouth.files" <<'EOF'
 /usr/lib/plymouth/renderers/frame-buffer.so
 /etc/plymouth/plymouthd.conf
 /usr/share/plymouth/plymouthd.defaults
-/usr/share/plymouth/themes/eon
+/usr/share/plymouth/themes/oneos
 /usr/share/plymouth/themes/text
 /usr/share/plymouth/themes/details
 /sbin/udevd
@@ -914,7 +914,7 @@ EOF
 chmod 0755 "${ROOTFS}/usr/libexec/eon-openrc-quiet"
 
 cat > "${ROOTFS}/etc/inittab" <<'EOF'
-# /etc/inittab — Eon OS silent boot (OpenRC logged to /run/openrc-boot.log; TTY2-TTY6 for recovery)
+# /etc/inittab — OneOS silent boot (OpenRC logged to /run/openrc-boot.log; TTY2-TTY6 for recovery)
 
 ::sysinit:/usr/libexec/eon-openrc-quiet sysinit
 ::sysinit:/usr/libexec/eon-openrc-quiet boot
@@ -933,7 +933,7 @@ EOF
 chmod 0644 "${ROOTFS}/etc/inittab"
 
 cat > "${ROOTFS}/etc/issue" <<'EOF'
-Eon OS 1.0 (\l)
+OneOS 1.0 (\l)
 
 EOF
 chmod 0644 "${ROOTFS}/etc/issue"
@@ -1046,7 +1046,7 @@ chmod 0644 "${ROOTFS}/etc/polkit-1/rules.d/51-network-power.rules"
 # ---------------------------------------------------------------------------
 # 9. OS Branding, Fluent Icons & Inter Font
 # ---------------------------------------------------------------------------
-step "01.9: Applying Eon OS branding, Fluent icon theme, and font cache"
+step "01.9: Applying OneOS branding, Fluent icon theme, and font cache"
 
 mkdir -p \
     "${ROOTFS}/usr/share/icons/hicolor/128x128/apps" \
@@ -1102,12 +1102,12 @@ if command -v python3 >/dev/null 2>&1; then
 import sys
 
 lines = [
-    "███████╗ ██████╗ ███╗   ██╗   ██████╗ ███████╗",
-    "██╔════╝██╔═══██╗████╗  ██║  ██╔═══██╗██╔════╝",
-    "█████╗  ██║   ██║██╔██╗ ██║  ██║   ██║███████╗",
-    "██╔══╝  ██║   ██║██║╚██╗██║  ██║   ██║╚════██║",
-    "███████╗╚██████╔╝██║ ╚████║  ╚██████╔╝███████║",
-    "╚══════╝ ╚═════╝ ╚═╝  ╚═══╝   ╚═════╝ ╚══════╝",
+    " ██████╗ ███╗   ██╗███████╗   ██████╗ ███████╗",
+    "██╔═══██╗████╗  ██║██╔════╝  ██╔═══██╗██╔════╝",
+    "██║   ██║██╔██╗ ██║█████╗    ██║   ██║███████╗",
+    "██║   ██║██║╚██╗██║██╔══╝    ██║   ██║╚════██║",
+    "╚██████╔╝██║ ╚████║███████╗  ╚██████╔╝███████║",
+    " ╚═════╝ ╚═╝  ╚═══╝╚══════╝   ╚═════╝ ╚══════╝",
 ]
 start_rgb = (55, 199, 201)
 end_rgb = (236, 237, 238)
@@ -1133,12 +1133,12 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PYEOF
 else
     cat > "${ROOTFS}/usr/share/eon/eon-ascii.txt" <<'EOF'
-███████╗ ██████╗ ███╗   ██╗   ██████╗ ███████╗
-██╔════╝██╔═══██╗████╗  ██║  ██╔═══██╗██╔════╝
-█████╗  ██║   ██║██╔██╗ ██║  ██║   ██║███████╗
-██╔══╝  ██║   ██║██║╚██╗██║  ██║   ██║╚════██║
-███████╗╚██████╔╝██║ ╚████║  ╚██████╔╝███████║
-╚══════╝ ╚═════╝ ╚═╝  ╚═══╝   ╚═════╝ ╚══════╝
+ ██████╗ ███╗   ██╗███████╗   ██████╗ ███████╗
+██╔═══██╗████╗  ██║██╔════╝  ██╔═══██╗██╔════╝
+██║   ██║██╔██╗ ██║█████╗    ██║   ██║███████╗
+██║   ██║██║╚██╗██║██╔══╝    ██║   ██║╚════██║
+╚██████╔╝██║ ╚████║███████╗  ╚██████╔╝███████║
+ ╚═════╝ ╚═╝  ╚═══╝╚══════╝   ╚═════╝ ╚══════╝
 EOF
 fi
 chmod 0644 "${ROOTFS}/usr/share/eon/eon-ascii.txt"

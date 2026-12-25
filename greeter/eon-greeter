@@ -479,7 +479,7 @@ def discover_users(passwd_path: str = "/etc/passwd") -> list[UserEntry]:
         users.append(UserEntry(username=name, display_name=display_name, home_dir=home_dir))
 
     if not users:
-        users.append(UserEntry(username="eon", display_name="Eon", home_dir="/home/eon"))
+        users.append(UserEntry(username="one", display_name="OneOS", home_dir="/home/one"))
     return users
 
 
@@ -855,7 +855,7 @@ class EonGreeterWindow(Gtk.ApplicationWindow):
         auth_fn: Callable[[str, str], None] | None = None,
         on_unlocked: Callable[[], None] | None = None,
     ) -> None:
-        super().__init__(application=app, title="Eon OS Greeter")
+        super().__init__(application=app, title="OneOS Greeter")
         self.add_css_class("eon-greeter-window")
         self.set_decorated(False)
 
@@ -1417,7 +1417,7 @@ class LogindSessionMonitor:
                 "Inhibit",
                 GLib.Variant(
                     "(ssss)",
-                    ("sleep", "Eon OS Lock", "Lock screen before suspend", "delay"),
+                    ("sleep", "OneOS Lock", "Lock screen before suspend", "delay"),
                 ),
                 GLib.VariantType("(h)"),
                 Gio.DBusCallFlags.NONE,
