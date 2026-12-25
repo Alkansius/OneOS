@@ -434,8 +434,8 @@ impl QuickPillsBox {
         container.append(&volume.root);
 
         let revealer = Revealer::builder()
-            .transition_type(RevealerTransitionType::SlideDown)
-            .transition_duration(200)
+            .transition_type(RevealerTransitionType::SlideLeft)
+            .transition_duration(220)
             .reveal_child(false)
             .halign(Align::End)
             .valign(Align::Start)
