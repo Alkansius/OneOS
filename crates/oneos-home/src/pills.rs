@@ -14,7 +14,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, DrawingArea, EventControllerMotion, EventControllerScroll,
-    EventControllerScrollFlags, GestureClick, GestureDrag, Image, Orientation, Overlay,
+    EventControllerScrollFlags, GestureClick, GestureDrag, Image, Orientation, Overlay, Revealer,
+    RevealerTransitionType,
 };
 
 const PILL_WIDTH: i32 = 30;
@@ -292,7 +293,7 @@ impl VerticalPill {
 
 #[derive(Clone)]
 pub struct QuickPillsBox {
-    container: gtk4::Box,
+    revealer: Revealer,
     brightness: VerticalPill,
     volume: VerticalPill,
     backlight_dev: Rc<RefCell<(Option<String>, u64)>>,
@@ -359,20 +360,45 @@ impl QuickPillsBox {
         container.append(&brightness.root);
         container.append(&volume.root);
 
+        let revealer = Revealer::builder()
+            .transition_type(RevealerTransitionType::SlideDown)
+            .transition_duration(180)
+            .reveal_child(false)
+            .halign(Align::End)
+            .valign(Align::Start)
+            .child(&container)
+            .build();
+
         Self {
-            container,
+            revealer,
             brightness,
             volume,
             backlight_dev,
         }
     }
 
-    pub fn widget(&self) -> &gtk4::Box {
-        &self.container
+    pub fn widget(&self) -> &Revealer {
+        &self.revealer
+    }
+
+    pub fn is_revealed(&self) -> bool {
+        self.revealer.reveals_child()
+    }
+
+    pub fn set_revealed(&self, revealed: bool) {
+        self.revealer.set_reveal_child(revealed);
+    }
+
+    pub fn toggle(&self) {
+        let next = !self.revealer.reveals_child();
+        self.revealer.set_reveal_child(next);
     }
 
     pub fn set_visible(&self, visible: bool) {
-        self.container.set_visible(visible);
+        if !visible {
+            self.revealer.set_reveal_child(false);
+        }
+        self.revealer.set_visible(visible);
     }
 
     pub fn queue_redraw(&self) {

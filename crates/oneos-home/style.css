@@ -58,6 +58,27 @@ window.oneos-home-window {
     color: rgba(148, 163, 184, 0.62);
 }
 
+button.oneos-status-btn {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    transition: background-color 120ms ease;
+}
+
+button.oneos-status-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+button.oneos-status-btn:active {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
 /* Center desktop stage: 2 pinned EON OS frosted widget frames above scrollable 7-col app grid */
 .oneos-center-stage {
     padding: 84px 32px 16px 32px;

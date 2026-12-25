@@ -93,6 +93,7 @@ struct TopStrip {
     net_icon: Image,
     bt_icon: Image,
     vol_icon: Image,
+    vol_btn: Button,
     bat_icon: Image,
 }
 
@@ -945,6 +946,13 @@ fn build_top_strip() -> TopStrip {
     let net_icon = make_icon("network-wireless-offline-symbolic");
     let bt_icon = make_icon("bluetooth-disabled-symbolic");
     let vol_icon = make_icon("audio-volume-high-symbolic");
+    let vol_btn = Button::builder()
+        .child(&vol_icon)
+        .tooltip_text("Volume & Brightness")
+        .has_frame(false)
+        .valign(Align::Center)
+        .build();
+    vol_btn.add_css_class("oneos-status-btn");
     let bat_icon = make_icon("battery-full-symbolic");
 
     let right = gtk4::Box::new(Orientation::Horizontal, 10);
@@ -954,7 +962,7 @@ fn build_top_strip() -> TopStrip {
     right.append(&layout_label);
     right.append(&net_icon);
     right.append(&bt_icon);
-    right.append(&vol_icon);
+    right.append(&vol_btn);
     right.append(&bat_icon);
 
     let container = gtk4::Box::new(Orientation::Horizontal, 12);
@@ -971,6 +979,7 @@ fn build_top_strip() -> TopStrip {
         net_icon,
         bt_icon,
         vol_icon,
+        vol_btn,
         bat_icon,
     };
     strip.apply(&TelemetrySnapshot::collect());
@@ -1222,6 +1231,49 @@ impl HomeGrid {
         split_search_btn.connect_clicked(move |_| {
             g_split_search.reveal_search(None);
         });
+
+        let pills_toggle = grid.quick_pills.clone();
+        let vol_btn_for_click = top_strip.vol_btn.clone();
+        top_strip.vol_btn.connect_clicked(move |_| {
+            pills_toggle.toggle();
+        });
+
+        // Close revealed Volume/Brightness pills on Escape
+        let win_esc_pills = EventControllerKey::new();
+        let pills_esc = grid.quick_pills.clone();
+        win_esc_pills.connect_key_pressed(move |_, key, _, _| {
+            if key == Key::Escape && pills_esc.is_revealed() {
+                pills_esc.set_revealed(false);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(win_esc_pills);
+
+        // Dismiss Volume/Brightness pills when clicking anywhere outside them and the status icon
+        let dismiss_click = GestureClick::new();
+        dismiss_click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let pills_out = grid.quick_pills.clone();
+        let win_out = window.clone();
+        dismiss_click.connect_pressed(move |_, _, x, y| {
+            if !pills_out.is_revealed() {
+                return;
+            }
+            let in_widget = |w: &gtk4::Widget| {
+                w.compute_bounds(&win_out).is_some_and(|b| {
+                    x >= b.x() as f64
+                        && x <= (b.x() + b.width()) as f64
+                        && y >= b.y() as f64
+                        && y <= (b.y() + b.height()) as f64
+                })
+            };
+            let pills_w: gtk4::Widget = pills_out.widget().clone().upcast();
+            let vol_w: gtk4::Widget = vol_btn_for_click.clone().upcast();
+            if !in_widget(&pills_w) && !in_widget(&vol_w) {
+                pills_out.set_revealed(false);
+            }
+        });
+        window.add_controller(dismiss_click);
 
         let vadj = grid.scroller.vadjustment();
         let g_fade_v = grid.clone();
