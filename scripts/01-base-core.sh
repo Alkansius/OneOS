@@ -606,6 +606,30 @@ start() {
 EOF
 chmod 0755 "${ROOTFS}/etc/init.d/plymouth-quit"
 
+cat > "${ROOTFS}/etc/init.d/plymouth-shutdown" <<'EOF'
+#!/sbin/openrc-run
+
+name="plymouth-shutdown"
+description="Show OneOS Plymouth splash during shutdown and reboot"
+
+depend() {
+    before killprocs
+}
+
+start() {
+    ebegin "Starting Plymouth shutdown splash"
+    mkdir -p /run/plymouth
+    if /usr/bin/plymouth --ping 2>/dev/null; then
+        /usr/bin/plymouth change-mode --shutdown 2>/dev/null || true
+    else
+        /usr/sbin/plymouthd --mode=shutdown --pid-file=/run/plymouth/pid --attach-to-session --ignore-serial-consoles --no-boot-log 2>/dev/null || true
+    fi
+    /usr/bin/plymouth show-splash 2>/dev/null || true
+    eend 0
+}
+EOF
+chmod 0755 "${ROOTFS}/etc/init.d/plymouth-shutdown"
+
 mkdir -p "${ROOTFS}/etc/mkinitfs/features.d"
 cat > "${ROOTFS}/etc/mkinitfs/features.d/overlay.modules" <<'EOF'
 kernel/fs/overlayfs
@@ -893,6 +917,7 @@ if [ -x "${ROOTFS}/etc/init.d/accounts-daemon" ]; then
 fi
 
 # shutdown
+add_rc_service plymouth-shutdown shutdown
 add_rc_service killprocs shutdown
 add_rc_service savecache shutdown
 add_rc_service mount-ro shutdown

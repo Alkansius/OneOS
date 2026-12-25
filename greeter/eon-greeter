@@ -69,7 +69,7 @@ UPSTREAM_COSMIC_GREETER = "/usr/bin/cosmic-greeter"
 DEFAULT_SESSION_CMD = ["/usr/libexec/oneos-start"]
 DEFAULT_SESSION_ENV = [
     "XDG_SESSION_TYPE=wayland",
-    "XDG_CURRENT_DESKTOP=EON-DE:wlroots",
+    "XDG_CURRENT_DESKTOP=OneOS:wlroots",
 ]
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -647,6 +647,7 @@ def resolve_wallpaper_path(cosmic_bg_config: Path | None = None) -> Path | None:
 
     repo_root = Path(__file__).resolve().parent.parent
     direct_candidates = [
+        Path("/usr/share/backgrounds/oneos/default.png"),
         repo_root / "assets" / "wallpapers" / "default.png",
         Path("/usr/share/backgrounds/eon-os/default.png"),
         Path("/usr/share/backgrounds/eon-os/1.png"),
@@ -734,7 +735,7 @@ def run_power_action(action: str) -> None:
 class BlurredWallpaper(Gtk.Widget):
     """Fullscreen wallpaper widget drawn with overscan cover and GSK Gaussian blur."""
 
-    BLUR_RADIUS = 48.0
+    BLUR_RADIUS = 56.0
 
     def __init__(self, image_path: Path | None) -> None:
         super().__init__()
@@ -777,16 +778,16 @@ class BlurredWallpaper(Gtk.Widget):
         snapshot.pop()
 
         tint = Gdk.RGBA()
-        tint.parse("rgba(6, 12, 16, 0.24)")
+        tint.parse("rgba(6, 12, 16, 0.22)")
         snapshot.append_color(tint, bounds)
         snapshot.pop()
 
 
 class CircularAvatar(Gtk.Widget):
-    """Fixed-size 92x92 circular avatar with cover crop and #37C7C9 border ring."""
+    """Fixed-size 104x104 circular avatar with cover crop and thin #37C7C9 ring."""
 
-    SIZE = 92
-    BORDER_WIDTH = 2.0
+    SIZE = 104
+    BORDER_WIDTH = 1.6
 
     def __init__(self) -> None:
         super().__init__()
@@ -834,7 +835,7 @@ class CircularAvatar(Gtk.Widget):
         snapshot.pop()
 
         border_color = Gdk.RGBA()
-        border_color.parse("#37C7C9")
+        border_color.parse("rgba(55, 199, 201, 0.88)")
         snapshot.append_border(
             rounded,
             [self.BORDER_WIDTH] * 4,
@@ -897,22 +898,25 @@ class EonGreeterWindow(Gtk.ApplicationWindow):
         self._time_label.add_css_class("eon-clock-time")
         self._date_label = Gtk.Label()
         self._date_label.add_css_class("eon-clock-date")
-        self._date_label.set_margin_bottom(40)
+        self._date_label.set_margin_bottom(38)
 
         center_box.append(self._time_label)
         center_box.append(self._date_label)
 
-        card_overlay = Gtk.Overlay()
-        card_overlay.set_halign(Gtk.Align.CENTER)
-
-        # Glass login card positioned so the 92px avatar centers on its top border.
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        # Compact square frosted glass login card with circular avatar nested cleanly inside.
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         card.add_css_class("eon-login-card")
-        card.set_margin_top(46)
         card.set_halign(Gtk.Align.CENTER)
+
+        self._avatar = CircularAvatar()
+        self._avatar.set_halign(Gtk.Align.CENTER)
+        self._avatar.set_valign(Gtk.Align.CENTER)
+        self._avatar.set_margin_bottom(10)
+        card.append(self._avatar)
 
         user_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         user_row.set_halign(Gtk.Align.CENTER)
+        user_row.set_margin_bottom(10)
 
         self._prev_user_btn = Gtk.Button(label="‹")
         self._prev_user_btn.add_css_class("eon-user-switch-btn")
@@ -949,12 +953,12 @@ class EonGreeterWindow(Gtk.ApplicationWindow):
 
         self._submit_btn = Gtk.Button()
         self._submit_btn.add_css_class("eon-submit-btn")
-        self._submit_btn.set_size_request(28, 28)
+        self._submit_btn.set_size_request(26, 26)
         self._submit_btn.set_valign(Gtk.Align.CENTER)
         arrow_tex = make_svg_texture(LOGIN_ARROW_SVG)
         if arrow_tex is not None:
             arrow_img = Gtk.Image.new_from_paintable(arrow_tex)
-            arrow_img.set_pixel_size(15)
+            arrow_img.set_pixel_size(13)
             self._submit_btn.set_child(arrow_img)
         else:
             self._submit_btn.set_icon_name("go-next-symbolic")
@@ -967,20 +971,12 @@ class EonGreeterWindow(Gtk.ApplicationWindow):
         self._error_label = Gtk.Label()
         self._error_label.add_css_class("eon-error-label")
         self._error_label.set_wrap(True)
-        self._error_label.set_max_width_chars(28)
+        self._error_label.set_max_width_chars(24)
         self._error_label.set_justify(Gtk.Justification.CENTER)
         self._error_label.set_visible(False)
         card.append(self._error_label)
 
-        card_overlay.set_child(card)
-
-        # Circular 92x92 user avatar overlapping the card's top border.
-        self._avatar = CircularAvatar()
-        self._avatar.set_halign(Gtk.Align.CENTER)
-        self._avatar.set_valign(Gtk.Align.START)
-
-        card_overlay.add_overlay(self._avatar)
-        center_box.append(card_overlay)
+        center_box.append(card)
         root_overlay.add_overlay(center_box)
 
         # Bottom-right circular power button with in-window overlay menu.
@@ -993,7 +989,7 @@ class EonGreeterWindow(Gtk.ApplicationWindow):
 
         self._power_revealer = Gtk.Revealer()
         self._power_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
-        self._power_revealer.set_transition_duration(160)
+        self._power_revealer.set_transition_duration(200)
         self._power_revealer.set_reveal_child(False)
         self._power_revealer.set_halign(Gtk.Align.END)
 
