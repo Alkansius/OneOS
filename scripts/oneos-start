@@ -30,7 +30,6 @@ export XDG_SESSION_DESKTOP="OneOS"
 export XDG_DATA_DIRS="/var/lib/flatpak/exports/share:${HOME}/.local/share/flatpak/exports/share:/usr/local/share:/usr/share"
 export MOZ_ENABLE_WAYLAND=1
 export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
-export LIBVA_DRIVER_NAME="${LIBVA_DRIVER_NAME:-radeonsi}"
 export AMD_VULKAN_ICD="${AMD_VULKAN_ICD:-RADV}"
 export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
 export MUSL_LOCPATH="${MUSL_LOCPATH:-/usr/share/i18n/locales/musl}"

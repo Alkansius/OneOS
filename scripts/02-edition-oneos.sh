@@ -96,6 +96,8 @@ chroot_exec apk add --no-cache \
     chromium \
     libva \
     libva-utils \
+    intel-media-driver \
+    libva-intel-driver \
     mesa-va-gallium \
     ffmpeg-libs \
     thunar \
@@ -349,7 +351,6 @@ for kv in \
     'XCURSOR_THEME=breeze_cursors' \
     'XCURSOR_SIZE=20' \
     'LIBSEAT_BACKEND=logind' \
-    'LIBVA_DRIVER_NAME=radeonsi' \
     'AMD_VULKAN_ICD=RADV' \
     'RUST_MIN_STACK=8388608'; do
     key="${kv%%=*}"

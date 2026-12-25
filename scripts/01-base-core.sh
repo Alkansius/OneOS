@@ -50,9 +50,12 @@ chroot_exec apk add --no-cache \
     openrc \
     linux-lts \
     amd-ucode \
+    intel-ucode \
     linux-firmware-amd-ucode \
     linux-firmware-amdgpu \
     linux-firmware-radeon \
+    linux-firmware-i915 \
+    linux-firmware-xe \
     linux-firmware-rtl_nic \
     linux-firmware-rtl_bt \
     linux-firmware-rtlwifi \
@@ -124,10 +127,13 @@ chroot_exec apk add --no-cache \
     mesa-egl \
     mesa-gbm \
     mesa-gl \
+    mesa-vulkan-intel \
     mesa-vulkan-ati \
     mesa-vulkan-swrast \
     libva \
     libva-utils \
+    intel-media-driver \
+    libva-intel-driver \
     mesa-va-gallium \
     alsa-ucm-conf \
     ffmpeg-libs \
@@ -226,7 +232,6 @@ MUSL_LOCPATH=/usr/share/i18n/locales/musl
 LIBSEAT_BACKEND=logind
 RUST_MIN_STACK=8388608
 MESA_SHADER_CACHE_MAX_SIZE=2G
-LIBVA_DRIVER_NAME=radeonsi
 AMD_VULKAN_ICD=RADV
 MOZ_ENABLE_WAYLAND=1
 ELECTRON_OZONE_PLATFORM_HINT=auto
@@ -235,13 +240,12 @@ chmod 0644 "${ROOTFS}/etc/environment"
 
 mkdir -p "${ROOTFS}/etc/profile.d"
 cat > "${ROOTFS}/etc/profile.d/99-eon-env.sh" <<'EOF'
-# OneOS global runtime defaults for musl/Wayland/AMD GPU shader caching & VA-API.
+# OneOS global runtime defaults for musl/Wayland/AMD & Intel GPU shader caching & VA-API.
 export LANG="${LANG:-en_US.UTF-8}"
 export MUSL_LOCPATH=/usr/share/i18n/locales/musl
 export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
 export RUST_MIN_STACK=8388608
 export MESA_SHADER_CACHE_MAX_SIZE=2G
-export LIBVA_DRIVER_NAME=radeonsi
 export AMD_VULKAN_ICD=RADV
 export MOZ_ENABLE_WAYLAND=1
 export ELECTRON_OZONE_PLATFORM_HINT=auto
@@ -442,6 +446,7 @@ quiet: yes
     protocol: linux
     path: boot():/boot/vmlinuz-lts
     module_path: boot():/boot/amd-ucode.img
+    module_path: boot():/boot/intel-ucode.img
     module_path: boot():/boot/initramfs-lts
     cmdline: oneos.label=ONEOS amdgpu.dc=1 iommu=pt quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
 
@@ -449,6 +454,7 @@ quiet: yes
     protocol: linux
     path: boot():/boot/vmlinuz-lts
     module_path: boot():/boot/amd-ucode.img
+    module_path: boot():/boot/intel-ucode.img
     module_path: boot():/boot/initramfs-lts
     cmdline: oneos.label=ONEOS amdgpu.dc=1 iommu=pt oneos.verbose loglevel=4
 EOF

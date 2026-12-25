@@ -225,6 +225,10 @@ if [ -f "${ROOTFS}/boot/amd-ucode.img" ]; then
     cp "${ROOTFS}/boot/amd-ucode.img" "${ISO_STAGE}/boot/amd-ucode.img"
     chmod 0644 "${ISO_STAGE}/boot/amd-ucode.img"
 fi
+if [ -f "${ROOTFS}/boot/intel-ucode.img" ]; then
+    cp "${ROOTFS}/boot/intel-ucode.img" "${ISO_STAGE}/boot/intel-ucode.img"
+    chmod 0644 "${ISO_STAGE}/boot/intel-ucode.img"
+fi
 cp "${ROOTFS}/boot/limine/limine.conf" "${ISO_STAGE}/boot/limine/limine.conf"
 
 LIMINE_SHARE="${ROOTFS}/usr/share/limine"

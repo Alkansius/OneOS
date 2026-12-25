@@ -188,8 +188,8 @@ rsync -aHAX --numeric-ids --info=progress2 \
 mkdir -p "${TARGET}/dev" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run" "${TARGET}/tmp" "${TARGET}/mnt" "${TARGET}/media"
 chmod 1777 "${TARGET}/tmp"
 
-progress 72 "Installing Linux 7.3 kernel & AMD microcode files to /boot"
-for kfile in vmlinuz-lts amd-ucode.img config-* System.map-*; do
+progress 72 "Installing Linux 7.3 kernel & CPU microcode files to /boot"
+for kfile in vmlinuz-lts amd-ucode.img intel-ucode.img config-* System.map-*; do
     for src_f in "${SRC_ROOT%/}/boot/"${kfile}; do
         [ -f "$src_f" ] && [ ! -L "$src_f" ] || continue
         cp -f "$src_f" "${TARGET}/boot/"
@@ -612,9 +612,14 @@ progress 93 "Installing Limine BIOS + UEFI bootloader"
 
 mkdir -p "${TARGET}/boot/limine" "${TARGET}/boot/EFI/BOOT" "${TARGET}/boot/EFI/eon"
 
-UCODE_LINE=""
+UCODE_LINES=""
 if [ -f "${TARGET}/boot/amd-ucode.img" ]; then
-    UCODE_LINE="    module_path: boot():/amd-ucode.img"
+    UCODE_LINES="${UCODE_LINES}    module_path: boot():/amd-ucode.img
+"
+fi
+if [ -f "${TARGET}/boot/intel-ucode.img" ]; then
+    UCODE_LINES="${UCODE_LINES}    module_path: boot():/intel-ucode.img
+"
 fi
 
 cat > "${TARGET}/boot/limine/limine.conf" <<EOF
@@ -624,15 +629,13 @@ quiet: yes
 /OneOS
     protocol: linux
     path: boot():/vmlinuz-lts
-${UCODE_LINE:+${UCODE_LINE}
-}    module_path: boot():/initramfs-lts
+${UCODE_LINES}    module_path: boot():/initramfs-lts
     cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt quiet splash loglevel=0 udev.log_level=0 rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.use-simpledrm plymouth.ignore-serial-consoles nowatchdog
 
 /OneOS (Verbose Recovery)
     protocol: linux
     path: boot():/vmlinuz-lts
-${UCODE_LINE:+${UCODE_LINE}
-}    module_path: boot():/initramfs-lts
+${UCODE_LINES}    module_path: boot():/initramfs-lts
     cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt eon.verbose loglevel=4
 EOF
 chmod 0644 "${TARGET}/boot/limine/limine.conf"
