@@ -3,14 +3,14 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Eon OS</vendor>
-  <vendor_url>https://github.com/Alkansius/EONos</vendor_url>
+  <vendor>OneOS</vendor>
+  <vendor_url>https://github.com/Alkansius/OneOS</vendor_url>
 
   <action id="org.eonos.installer.run">
-    <description>Run the Eon OS system installer</description>
-    <description xml:lang="uk">Запустити системний інсталятор Eon OS</description>
-    <message>Authentication is required to partition disks and install Eon OS</message>
-    <message xml:lang="uk">Потрібна автентифікація для розмітки диска та встановлення Eon OS</message>
+    <description>Run the OneOS system installer</description>
+    <description xml:lang="uk">Запустити системний інсталятор OneOS</description>
+    <message>Authentication is required to partition disks and install OneOS</message>
+    <message xml:lang="uk">Потрібна автентифікація для розмітки диска та встановлення OneOS</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

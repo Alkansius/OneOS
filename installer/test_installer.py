@@ -27,7 +27,7 @@ installer = _load_installer()
 
 class TestInstallerLocalization(unittest.TestCase):
     def test_all_15_languages_have_complete_translations(self) -> None:
-        self.assertEqual(len(installer.LANGUAGES), 15)
+        self.assertEqual(len(installer.LANGUAGES), 16)
         en_keys = set(installer.STRINGS["en"].keys())
         lang_codes = [entry[0] for entry in installer.LANGUAGES]
         self.assertEqual(set(installer.STRINGS.keys()), set(lang_codes))
@@ -89,7 +89,7 @@ class TestInstallerLocalization(unittest.TestCase):
 
         app.connect("activate", on_activate)
         app.run([])
-        self.assertEqual(len(seen), 15)
+        self.assertEqual(len(seen), 16)
 
 
 if __name__ == "__main__":

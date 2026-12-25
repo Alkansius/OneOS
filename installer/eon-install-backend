@@ -479,7 +479,7 @@ for arg in $(cat /proc/cmdline); do
         root=*)       ROOT_SPEC="${arg#root=}" ;;
         rootfstype=*) ROOTFSTYPE="${arg#rootfstype=}" ;;
         splash)       SPLASH=1 ;;
-        eon.verbose)  VERBOSE=1 ;;
+        oneos.verbose|eon.verbose) VERBOSE=1 ;;
     esac
 done
 
@@ -636,7 +636,7 @@ ${UCODE_LINES}    module_path: boot():/initramfs-lts
     protocol: linux
     path: boot():/vmlinuz-lts
 ${UCODE_LINES}    module_path: boot():/initramfs-lts
-    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt eon.verbose loglevel=4
+    cmdline: root=UUID=${ROOT_UUID} rootfstype=ext4 rw amdgpu.dc=1 iommu=pt oneos.verbose loglevel=4
 EOF
 chmod 0644 "${TARGET}/boot/limine/limine.conf"
 
