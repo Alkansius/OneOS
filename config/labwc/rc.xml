@@ -73,7 +73,7 @@
       <action name="SnapToRegion" region="quad-br" />
     </keybind>
     <keybind key="W-Return">
-      <action name="Execute" command="foot" />
+      <action name="Execute" command="ptyxis" />
     </keybind>
     <keybind key="W-e">
       <action name="Execute" command="thunar" />

@@ -1206,12 +1206,12 @@ EOF
 chmod 0644 "${ROOTFS}/etc/os-release"
 
 # Install Fluent icon theme from Alkansius/Fluent-icon-Eon-OS.git (requires GNU coreutils ln -sr / cp -rT)
-if [ -f "${ROOTFS}/usr/share/icons/Fluent/index.theme" ]; then
-    log "Fluent icon theme already installed; reusing existing /usr/share/icons/Fluent"
-elif [ -f "${PROJECT_DIR}/build/share/icons/Fluent-dark/index.theme" ]; then
-    log "Installing pre-staged Fluent icon theme from build/share/icons/"
+if [ -f "${ROOTFS}/usr/share/icons/Fluent-dark/index.theme" ] && [ -d "${ROOTFS}/usr/share/icons/Fluent-dark/scalable/apps" ]; then
+    log "Fluent icon theme already installed; reusing existing /usr/share/icons/Fluent-dark"
+elif [ -f "${PROJECT_DIR}/build/share/icons/Fluent-dark/index.theme" ] && [ -d "${PROJECT_DIR}/build/share/icons/Fluent-dark/scalable/apps" ] && [ -d "${PROJECT_DIR}/build/share/icons/.Fluent-base" ]; then
+    log "Installing pre-staged Fluent icon theme (including .Fluent* base dirs) from build/share/icons/"
     rm -rf "${ROOTFS}/usr/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/.Fluent"*
-    cp -a "${PROJECT_DIR}/build/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/"
+    cp -a "${PROJECT_DIR}/build/share/icons/Fluent"* "${PROJECT_DIR}/build/share/icons/.Fluent"* "${ROOTFS}/usr/share/icons/"
 else
     rm -rf "${ROOTFS}/tmp/fluent-icon-src" "${ROOTFS}/usr/share/icons/Fluent"* "${ROOTFS}/usr/share/icons/.Fluent"*
     chroot_exec apk add --no-cache --virtual .eon-fluent-deps coreutils
@@ -1221,7 +1221,7 @@ else
     chroot_exec apk del .eon-fluent-deps
 fi
 
-[ -f "${ROOTFS}/usr/share/icons/Fluent/index.theme" ] || die "Fluent icon theme failed to install into /usr/share/icons/Fluent"
+[ -f "${ROOTFS}/usr/share/icons/Fluent-dark/index.theme" ] && [ -d "${ROOTFS}/usr/share/icons/Fluent-dark/scalable/apps" ] || die "Fluent icon theme symlinks are broken or missing in /usr/share/icons/Fluent-dark"
 for icon_dir in "${ROOTFS}/usr/share/icons/Fluent"*; do
     [ -f "${icon_dir}/index.theme" ] || continue
     chroot_exec gtk-update-icon-cache -f -t "/usr/share/icons/$(basename "$icon_dir")"

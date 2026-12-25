@@ -3,7 +3,7 @@
 #   - EON Frame (patched labwc 0.20.3) — Fullscreen + 2-way/4-way split screen ONLY, zero floating windows
 #   - oneos-home (Rust/GTK4/gtk4-layer-shell) — iPhone-style desktop app grid, Spotlight search & wallpaper
 #   - ZERO panels, ZERO docks, ZERO status bars (Ubuntu Frame visual purity)
-#   - Stock apps: Chromium, Thunar (styled Obsidian+Cyan), Foot, EON Settings, Software (Flatpak)
+#   - Stock apps: Chromium, Thunar (styled Obsidian+Cyan), Ptyxis (Terminal), EON Settings, Software (Flatpak)
 #   - Flatpak-only user apps: /sbin/apk locked to 0700 root:root, doas denies :wheel apk, guard wrapper
 
 set -euo pipefail
@@ -38,13 +38,13 @@ del_rc_service() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Chromium, Thunar, Foot & Flatpak
+# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Chromium, Thunar, Ptyxis & Flatpak
 # ---------------------------------------------------------------------------
-step "02.1: Installing OneOS runtime dependencies, Chromium, Thunar, Foot, and Flatpak Store"
+step "02.1: Installing OneOS runtime dependencies, Chromium, Thunar, Ptyxis, and Flatpak Store"
 
 for old_pkg in \
     gdm gdm-openrc gnome-shell gnome-session gnome-control-center \
-    nautilus ptyxis epiphany \
+    nautilus foot epiphany \
     cosmic-session cosmic-greeter cosmic-greeter-openrc cosmic-comp \
     seatd seatd-openrc; do
     if chroot_exec apk info -e "$old_pkg" >/dev/null 2>&1; then
@@ -117,7 +117,7 @@ chroot_exec apk add --no-cache \
     exfatprogs \
     dosfstools \
     e2fsprogs \
-    foot \
+    ptyxis \
     gnome-text-editor \
     gnome-calendar \
     gnome-clocks \
@@ -290,7 +290,7 @@ seed_oneos_config() {
         "${cfg_root}/gtk-4.0" \
         "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml" \
         "${cfg_root}/Thunar" \
-        "${cfg_root}/foot" \
+        "${cfg_root}/org.gnome.Ptyxis" \
         "${cfg_root}/xdg-desktop-portal" \
         "${cfg_root}/eon-de"
 
@@ -305,7 +305,10 @@ seed_oneos_config() {
     install -m 0644 "${PROJECT_DIR}/config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml" \
         "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml/thunar.xml"
     install -m 0644 "${PROJECT_DIR}/config/Thunar/uca.xml" "${cfg_root}/Thunar/uca.xml"
-    install -m 0644 "${PROJECT_DIR}/config/foot/foot.ini" "${cfg_root}/foot/foot.ini"
+    if [ -f "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" ]; then
+        install -m 0644 "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" \
+            "${cfg_root}/org.gnome.Ptyxis/session.gvariant"
+    fi
     install -m 0644 "${PROJECT_DIR}/config/xdg-desktop-portal/portals.conf" \
         "${cfg_root}/xdg-desktop-portal/portals.conf"
     install -m 0644 "${PROJECT_DIR}/config/mimeapps.list" "${cfg_root}/mimeapps.list"

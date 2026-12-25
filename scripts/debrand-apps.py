@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 OVERRIDES = {
-    "foot.desktop": ("Terminal", "Термінал", "Command line terminal"),
     "thunar.desktop": ("Files", "Файли", "Browse and organize files"),
     "org.gnome.Ptyxis.desktop": ("Terminal", "Термінал", "Command line terminal"),
     "org.gnome.Nautilus.desktop": ("Files", "Файли", "Browse and organize files"),

@@ -23,9 +23,14 @@ for mod in oneos-home eon-settings; do
     fi
 done
 
-if [ ! -f /workspace/build/share/icons/Fluent-dark/index.theme ]; then
+if [ ! -f /workspace/build/share/icons/Fluent-dark/index.theme ] || [ ! -d /workspace/build/share/icons/Fluent-dark/scalable/apps ]; then
     echo "[oneos] Installing Fluent icon theme into build/share/icons..."
     /workspace/scripts/install-icons.sh
+fi
+
+if [ -f /workspace/scripts/debrand-apps.py ] && command -v python3 >/dev/null 2>&1; then
+    mkdir -p /workspace/build/share/applications
+    python3 /workspace/scripts/debrand-apps.py /usr/share/applications /workspace/build/share/applications >/dev/null 2>&1 || true
 fi
 
 export XDG_RUNTIME_DIR="/tmp/oneos-runtime"
