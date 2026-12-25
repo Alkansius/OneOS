@@ -1,0 +1,1956 @@
+#!/usr/bin/env python3
+"""Eon OS Graphical System Installer (GTK 4 + Libadwaita)."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gsk", "4.0")
+gi.require_version("Graphene", "1.0")
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
+
+APP_ID = "org.eonos.Installer"
+BACKEND_PATH = "/usr/libexec/eon-install-backend"
+CONFIG_TMP_PATH = "/tmp/eon-install-config.json"
+MIN_DISK_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
+
+LANGUAGES = [
+    # (lang_code, locale_code, display_label, default_keyboard, default_timezone)
+    ("en", "en_US.UTF-8", "English", "us", "UTC"),
+    ("uk", "uk_UA.UTF-8", "Українська (Ukrainian)", "ua+us", "Europe/Kyiv"),
+    ("pl", "pl_PL.UTF-8", "Polski (Polish)", "pl+us", "Europe/Warsaw"),
+    ("cs", "cs_CZ.UTF-8", "Čeština (Czech)", "cz+us", "Europe/Prague"),
+    ("de", "de_DE.UTF-8", "Deutsch (German)", "de+us", "Europe/Berlin"),
+    ("fr", "fr_FR.UTF-8", "Français (French)", "fr+us", "Europe/Paris"),
+    ("nl", "nl_NL.UTF-8", "Nederlands (Dutch)", "nl+us", "Europe/Amsterdam"),
+    ("nb", "nb_NO.UTF-8", "Norsk bokmål (Norwegian)", "no+us", "Europe/Oslo"),
+    ("sv", "sv_SE.UTF-8", "Svenska (Swedish)", "se+us", "Europe/Stockholm"),
+    ("fi", "fi_FI.UTF-8", "Suomi (Finnish)", "fi+us", "Europe/Helsinki"),
+    ("ro", "ro_MD.UTF-8", "Română / Moldovenească (Moldova)", "md+us", "Europe/Chisinau"),
+    ("hu", "hu_HU.UTF-8", "Magyar (Hungarian)", "hu+us", "Europe/Budapest"),
+    ("ka", "ka_GE.UTF-8", "ქართული (Georgian)", "ge+us", "Asia/Tbilisi"),
+    ("hy", "hy_AM.UTF-8", "Հայերեն (Armenian)", "am+us", "Asia/Yerevan"),
+    ("kk", "kk_KZ.UTF-8", "Қазақша (Kazakh)", "kz+us", "Asia/Almaty"),
+    ("pt_BR", "pt_BR.UTF-8", "Português (Brasil)", "br", "America/Sao_Paulo"),
+]
+
+SYSTEM_LOCALES = [(loc, label) for _, loc, label, _, _ in LANGUAGES]
+
+KEYBOARD_LAYOUTS = [
+    ("us", "English (US)"),
+    ("ua+us", "Ukrainian + English (US)"),
+    ("pl+us", "Polish + English (US)"),
+    ("cz+us", "Czech + English (US)"),
+    ("de+us", "German + English (US)"),
+    ("fr+us", "French + English (US)"),
+    ("nl+us", "Dutch + English (US)"),
+    ("no+us", "Norwegian + English (US)"),
+    ("se+us", "Swedish + English (US)"),
+    ("fi+us", "Finnish + English (US)"),
+    ("md+us", "Moldovan / Romanian + English (US)"),
+    ("hu+us", "Hungarian + English (US)"),
+    ("ge+us", "Georgian + English (US)"),
+    ("am+us", "Armenian + English (US)"),
+    ("kz+us", "Kazakh + English (US)"),
+    ("br", "Portuguese (Brazil · ABNT2)"),
+    ("br+us", "Portuguese (Brazil · ABNT2) + English (US)"),
+]
+
+PRIORITY_TIMEZONES = [
+    "Europe/Kyiv",
+    "UTC",
+    "Europe/Warsaw",
+    "Europe/Prague",
+    "Europe/Berlin",
+    "Europe/Paris",
+    "Europe/Amsterdam",
+    "Europe/Oslo",
+    "Europe/Stockholm",
+    "Europe/Helsinki",
+    "Europe/Chisinau",
+    "Europe/Budapest",
+    "Asia/Tbilisi",
+    "Asia/Yerevan",
+    "Asia/Almaty",
+    "Europe/London",
+    "America/New_York",
+    "America/Sao_Paulo",
+]
+
+STRINGS = {
+    "en": {
+        "window_title": "Install Eon OS",
+        "steps": ["Welcome", "Region", "Disk", "Account", "Confirm", "Install"],
+        "back": "Back",
+        "next": "Continue",
+        "try_live": "Try Live Session",
+        "install_start": "Install Eon OS",
+        "install_now": "Erase & Install Now",
+        "refresh": "Refresh",
+        "welcome_title": "Welcome to Eon OS",
+        "welcome_sub": "Fast, minimal, and hardened Alpine-based desktop powered by Linux 7.3 and Limine.",
+        "lang_label": "Language",
+        "region_title": "Timezone & Keyboard",
+        "region_sub": "Choose your system timezone and desktop keyboard layout.",
+        "sys_lang_title": "System Language",
+        "tz_title": "Timezone",
+        "kb_title": "Keyboard Layout",
+        "disk_title": "Select Target Disk",
+        "disk_sub": "Choose the drive where Eon OS will be installed. All existing data on the selected drive will be erased.",
+        "disk_group": "Available Storage Drives",
+        "disk_warn": "All partitions on the chosen disk will be permanently deleted and replaced with GPT (1 MiB BIOS boot + EFI System Partition + ext4 root).",
+        "no_disk_title": "No Suitable Disk Found",
+        "no_disk_desc": "Connect an internal or external drive of at least 4 GiB (the live boot drive is hidden for safety) and click Refresh.",
+        "acct_title": "Create Your Account",
+        "acct_sub": "Configure your primary user account and system hostname.",
+        "fullname_label": "Full Name",
+        "username_label": "Username",
+        "hostname_label": "Computer Name (Hostname)",
+        "password_label": "Password",
+        "confirm_pw_label": "Confirm Password",
+        "err_username": "Username must start with a lowercase letter or '_', contain only [a-z0-9_-], and cannot be 'root'.",
+        "err_hostname": "Hostname must start with an alphanumeric character and contain only letters, digits, or '-'.",
+        "err_pw_empty": "Please enter a password.",
+        "err_pw_match": "Passwords do not match.",
+        "acct_ok": "Account details look good.",
+        "review_title": "Ready to Install",
+        "review_sub": "Review your configuration carefully before partitioning the target drive.",
+        "sum_disk": "Target Disk",
+        "sum_layout": "Partition Scheme",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "User Account",
+        "sum_host": "Hostname",
+        "sum_lang": "System Language",
+        "sum_tz": "Timezone",
+        "sum_kb": "Keyboard",
+        "confirm_wipe": "I understand that all data on the selected disk will be permanently erased.",
+        "installing_title": "Installing Eon OS...",
+        "installing_sub": "Partitioning disk, copying system image, and configuring Limine bootloader.",
+        "starting_backend": "Requesting administrator privileges and preparing target disk...",
+        "details_log": "Installation Log",
+        "done_title": "Eon OS is Installed!",
+        "done_sub": "You can now restart your computer and remove the installation media, or continue exploring the live environment.",
+        "reboot_now": "Reboot Now",
+        "continue_live": "Continue Live",
+        "fail_title": "Installation Failed",
+        "fail_sub": "An error occurred during installation. Check the installation log below for details.",
+    },
+    "uk": {
+        "window_title": "Встановлення Eon OS",
+        "steps": ["Вітання", "Регіон", "Диск", "Профіль", "Підсумок", "Інсталяція"],
+        "back": "Назад",
+        "next": "Далі",
+        "try_live": "Спробувати Live",
+        "install_start": "Встановити Eon OS",
+        "install_now": "Очистити й встановити",
+        "refresh": "Оновити",
+        "welcome_title": "Вітаємо в Eon OS",
+        "welcome_sub": "Швидка, мінімалістична й захищена система на базі Alpine Linux, ядра 7.3 та завантажувача Limine.",
+        "lang_label": "Мова",
+        "region_title": "Часовий пояс і клавіатура",
+        "region_sub": "Оберіть часовий пояс і розкладку клавіатури для встановленої системи.",
+        "sys_lang_title": "Мова системи",
+        "tz_title": "Часовий пояс",
+        "kb_title": "Розкладка клавіатури",
+        "disk_title": "Вибір цільового диска",
+        "disk_sub": "Оберіть накопичувач для встановлення Eon OS. Усі поточні дані на ньому буде знищено.",
+        "disk_group": "Доступні накопичувачі",
+        "disk_warn": "Усі розділи на вибраному диску буде назавжди видалено та замінено на GPT (1 MiB BIOS + EFI /boot + корінь ext4).",
+        "no_disk_title": "Підхожих дисків не знайдено",
+        "no_disk_desc": "Підключіть накопичувач обсягом від 4 GiB (носій із Live-системою приховано для безпеки) та натисніть «Оновити».",
+        "acct_title": "Обліковий запис",
+        "acct_sub": "Налаштуйте основного користувача та мережеве ім'я комп'ютера.",
+        "fullname_label": "Повне ім'я",
+        "username_label": "Ім'я користувача",
+        "hostname_label": "Ім'я комп'ютера (Hostname)",
+        "password_label": "Пароль",
+        "confirm_pw_label": "Підтвердження пароля",
+        "err_username": "Логін має починатися з малої літери або '_', містити [a-z0-9_-] і не бути 'root'.",
+        "err_hostname": "Ім'я комп'ютера має починатися з літери/цифри й містити лише літери, цифри або '-'.",
+        "err_pw_empty": "Введіть пароль.",
+        "err_pw_match": "Паролі не збігаються.",
+        "acct_ok": "Параметри облікового запису коректні.",
+        "review_title": "Готово до встановлення",
+        "review_sub": "Уважно перевірте налаштування перед розміткою диска.",
+        "sum_disk": "Цільовий диск",
+        "sum_layout": "Схема розділів",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Користувач",
+        "sum_host": "Ім'я комп'ютера",
+        "sum_lang": "Мова системи",
+        "sum_tz": "Часовий пояс",
+        "sum_kb": "Клавіатура",
+        "confirm_wipe": "Я розумію, що всі дані на вибраному диску буде безповоротно видалено.",
+        "installing_title": "Встановлення Eon OS...",
+        "installing_sub": "Розмітка диска, копіювання системи та налаштування завантажувача Limine.",
+        "starting_backend": "Запит прав адміністратора та підготовка диска...",
+        "details_log": "Журнал встановлення",
+        "done_title": "Eon OS встановлено!",
+        "done_sub": "Тепер можна перезавантажити комп'ютер і вийняти інсталяційний носій або продовжити роботу в Live-сесії.",
+        "reboot_now": "Перезавантажити",
+        "continue_live": "Залишитись у Live",
+        "fail_title": "Помилка встановлення",
+        "fail_sub": "Під час інсталяції сталася помилка. Перегляньте журнал нижче для деталей.",
+    },
+    "pl": {
+        "window_title": "Instalacja Eon OS",
+        "steps": ["Start", "Region", "Dysk", "Konto", "Podsumowanie", "Instalacja"],
+        "back": "Wstecz",
+        "next": "Dalej",
+        "try_live": "Wypróbuj Live",
+        "install_start": "Zainstaluj Eon OS",
+        "install_now": "Wyczyść i zainstaluj",
+        "refresh": "Odśwież",
+        "welcome_title": "Witamy w Eon OS",
+        "welcome_sub": "Szybki, minimalistyczny i bezpieczny system oparty na Alpine Linux, jądrze 7.3 i Limine.",
+        "lang_label": "Język",
+        "region_title": "Strefa czasowa i klawiatura",
+        "region_sub": "Wybierz strefę czasową oraz układ klawiatury dla instalowanego systemu.",
+        "sys_lang_title": "Język systemu",
+        "tz_title": "Strefa czasowa",
+        "kb_title": "Układ klawiatury",
+        "disk_title": "Wybierz dysk docelowy",
+        "disk_sub": "Wybierz dysk, na którym zostanie zainstalowany Eon OS. Wszystkie istniejące dane na nim zostaną usunięte.",
+        "disk_group": "Dostępne dyski",
+        "disk_warn": "Wszystkie partycje na wybranym dysku zostaną trwale usunięte i zastąpione tablicą GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Nie znaleziono odpowiedniego dysku",
+        "no_disk_desc": "Podłącz dysk o pojemności co najmniej 4 GiB (nośnik Live jest ukryty dla bezpieczeństwa) i kliknij Odśwież.",
+        "acct_title": "Utwórz konto",
+        "acct_sub": "Skonfiguruj główne konto użytkownika oraz nazwę komputera.",
+        "fullname_label": "Imię i nazwisko",
+        "username_label": "Nazwa użytkownika",
+        "hostname_label": "Nazwa komputera (Hostname)",
+        "password_label": "Hasło",
+        "confirm_pw_label": "Potwierdź hasło",
+        "err_username": "Nazwa użytkownika musi zaczynać się od małej litery lub '_', zawierać tylko [a-z0-9_-] i nie może być 'root'.",
+        "err_hostname": "Nazwa komputera musi zaczynać się od litery lub cyfry i zawierać tylko litery, cyfry lub '-'.",
+        "err_pw_empty": "Wprowadź hasło.",
+        "err_pw_match": "Hasła nie są identyczne.",
+        "acct_ok": "Dane konta są poprawne.",
+        "review_title": "Gotowe do instalacji",
+        "review_sub": "Dokładnie sprawdź konfigurację przed partycjonowaniem dysku.",
+        "sum_disk": "Dysk docelowy",
+        "sum_layout": "Układ partycji",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Konto użytkownika",
+        "sum_host": "Nazwa komputera",
+        "sum_lang": "Język systemu",
+        "sum_tz": "Strefa czasowa",
+        "sum_kb": "Klawiatura",
+        "confirm_wipe": "Rozumiem, że wszystkie dane na wybranym dysku zostaną bezpowrotnie usunięte.",
+        "installing_title": "Instalowanie Eon OS...",
+        "installing_sub": "Partycjonowanie dysku, kopiowanie systemu i konfiguracja programu rozruchowego Limine.",
+        "starting_backend": "Żądanie uprawnień administratora i przygotowanie dysku...",
+        "details_log": "Dziennik instalacji",
+        "done_title": "Eon OS został zainstalowany!",
+        "done_sub": "Możesz teraz uruchomić ponownie komputer i wyjąć nośnik instalacyjny albo kontynuować sesję Live.",
+        "reboot_now": "Uruchom ponownie",
+        "continue_live": "Zostań w Live",
+        "fail_title": "Instalacja nie powiodła się",
+        "fail_sub": "Wystąpił błąd podczas instalacji. Sprawdź poniższy dziennik, aby poznać szczegóły.",
+    },
+    "cs": {
+        "window_title": "Instalace Eon OS",
+        "steps": ["Vítejte", "Oblast", "Disk", "Účet", "Souhrn", "Instalace"],
+        "back": "Zpět",
+        "next": "Pokračovat",
+        "try_live": "Vyzkoušet Live",
+        "install_start": "Instalovat Eon OS",
+        "install_now": "Vymazat a instalovat",
+        "refresh": "Obnovit",
+        "welcome_title": "Vítejte v Eon OS",
+        "welcome_sub": "Rychlý, minimalistický a bezpečný systém založený na Alpine Linux, jádru 7.3 a Limine.",
+        "lang_label": "Jazyk",
+        "region_title": "Časové pásmo a klávesnice",
+        "region_sub": "Vyberte časové pásmo a rozložení klávesnice pro instalovaný systém.",
+        "sys_lang_title": "Jazyk systému",
+        "tz_title": "Časové pásmo",
+        "kb_title": "Rozložení klávesnice",
+        "disk_title": "Vyberte cílový disk",
+        "disk_sub": "Zvolte disk, na který bude Eon OS nainstalován. Všechna stávající data na vybraném disku budou smazána.",
+        "disk_group": "Dostupné disky",
+        "disk_warn": "Všechny oddíly na vybraném disku budou trvale smazány a nahrazeny GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Nebyl nalezen vhodný disk",
+        "no_disk_desc": "Připojte disk o velikosti alespoň 4 GiB (Live médium je z bezpečnostních důvodů skryto) a klikněte na Obnovit.",
+        "acct_title": "Vytvořte svůj účet",
+        "acct_sub": "Nastavte hlavní uživatelský účet a název počítače.",
+        "fullname_label": "Celé jméno",
+        "username_label": "Uživatelské jméno",
+        "hostname_label": "Název počítače (Hostname)",
+        "password_label": "Heslo",
+        "confirm_pw_label": "Potvrzení hesla",
+        "err_username": "Uživatelské jméno musí začínat malým písmenem nebo '_', obsahovat jen [a-z0-9_-] a nesmí být 'root'.",
+        "err_hostname": "Název počítače musí začínat písmenem nebo číslicí a obsahovat jen písmena, číslice nebo '-'.",
+        "err_pw_empty": "Zadejte prosím heslo.",
+        "err_pw_match": "Hesla se neshodují.",
+        "acct_ok": "Údaje účtu jsou v pořádku.",
+        "review_title": "Připraveno k instalaci",
+        "review_sub": "Před rozdělením disku pečlivě zkontrolujte konfiguraci.",
+        "sum_disk": "Cílový disk",
+        "sum_layout": "Rozložení oddílů",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Uživatelský účet",
+        "sum_host": "Název počítače",
+        "sum_lang": "Jazyk systému",
+        "sum_tz": "Časové pásmo",
+        "sum_kb": "Klávesnice",
+        "confirm_wipe": "Rozumím, že všechna data na vybraném disku budou nevratně smazána.",
+        "installing_title": "Instalace Eon OS...",
+        "installing_sub": "Rozdělování disku, kopírování systému a nastavení zavaděče Limine.",
+        "starting_backend": "Vyžádání oprávnění správce a příprava cílového disku...",
+        "details_log": "Protokol instalace",
+        "done_title": "Eon OS je nainstalován!",
+        "done_sub": "Nyní můžete restartovat počítač a odebrat instalační médium, nebo pokračovat v Live prostředí.",
+        "reboot_now": "Restartovat nyní",
+        "continue_live": "Pokračovat v Live",
+        "fail_title": "Instalace selhala",
+        "fail_sub": "Během instalace došlo k chybě. Podrobnosti najdete v protokolu níže.",
+    },
+    "de": {
+        "window_title": "Eon OS installieren",
+        "steps": ["Start", "Region", "Datenträger", "Konto", "Übersicht", "Installation"],
+        "back": "Zurück",
+        "next": "Weiter",
+        "try_live": "Live-System testen",
+        "install_start": "Eon OS installieren",
+        "install_now": "Löschen & installieren",
+        "refresh": "Aktualisieren",
+        "welcome_title": "Willkommen bei Eon OS",
+        "welcome_sub": "Schnelles, minimalistisches und gehärtetes Alpine-System mit Linux 7.3 und Limine.",
+        "lang_label": "Sprache",
+        "region_title": "Zeitzone & Tastatur",
+        "region_sub": "Wählen Sie Ihre Zeitzone und das Tastaturlayout für das installierte System.",
+        "sys_lang_title": "Systemsprache",
+        "tz_title": "Zeitzone",
+        "kb_title": "Tastaturlayout",
+        "disk_title": "Zieldatenträger wählen",
+        "disk_sub": "Wählen Sie das Laufwerk für Eon OS. Alle vorhandenen Daten auf diesem Laufwerk werden gelöscht.",
+        "disk_group": "Verfügbare Laufwerke",
+        "disk_warn": "Alle Partitionen auf dem gewählten Datenträger werden dauerhaft gelöscht und durch GPT (1 MiB BIOS + EFI /boot + ext4 /) ersetzt.",
+        "no_disk_title": "Kein geeigneter Datenträger gefunden",
+        "no_disk_desc": "Schließen Sie ein Laufwerk mit mindestens 4 GiB an (das Live-Medium ist sicherheitshalber ausgeblendet) und klicken Sie auf Aktualisieren.",
+        "acct_title": "Benutzerkonto erstellen",
+        "acct_sub": "Richten Sie Ihr Hauptkonto und den Rechnernamen ein.",
+        "fullname_label": "Vollständiger Name",
+        "username_label": "Benutzername",
+        "hostname_label": "Computername (Hostname)",
+        "password_label": "Passwort",
+        "confirm_pw_label": "Passwort bestätigen",
+        "err_username": "Der Benutzername muss mit einem Kleinbuchstaben oder '_' beginnen, darf nur [a-z0-9_-] enthalten und nicht 'root' sein.",
+        "err_hostname": "Der Computername muss mit einem Buchstaben oder einer Ziffer beginnen und darf nur Buchstaben, Ziffern oder '-' enthalten.",
+        "err_pw_empty": "Bitte geben Sie ein Passwort ein.",
+        "err_pw_match": "Die Passwörter stimmen nicht überein.",
+        "acct_ok": "Kontodaten sind gültig.",
+        "review_title": "Bereit zur Installation",
+        "review_sub": "Prüfen Sie Ihre Einstellungen sorgfältig vor der Partitionierung.",
+        "sum_disk": "Zieldatenträger",
+        "sum_layout": "Partitionsschema",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Benutzerkonto",
+        "sum_host": "Computername",
+        "sum_lang": "Systemsprache",
+        "sum_tz": "Zeitzone",
+        "sum_kb": "Tastatur",
+        "confirm_wipe": "Mir ist bewusst, dass alle Daten auf dem ausgewählten Laufwerk unwiderruflich gelöscht werden.",
+        "installing_title": "Eon OS wird installiert...",
+        "installing_sub": "Partitionierung, Kopieren des Systemabbilds und Einrichtung von Limine.",
+        "starting_backend": "Administratorrechte werden angefordert und Laufwerk vorbereitet...",
+        "details_log": "Installationsprotokoll",
+        "done_title": "Eon OS wurde installiert!",
+        "done_sub": "Sie können Ihren Computer jetzt neu starten und das Installationsmedium entfernen oder das Live-System weiter nutzen.",
+        "reboot_now": "Jetzt neu starten",
+        "continue_live": "Im Live-System bleiben",
+        "fail_title": "Installation fehlgeschlagen",
+        "fail_sub": "Während der Installation ist ein Fehler aufgetreten. Details finden Sie im Protokoll unten.",
+    },
+    "fr": {
+        "window_title": "Installer Eon OS",
+        "steps": ["Accueil", "Région", "Disque", "Compte", "Résumé", "Installation"],
+        "back": "Retour",
+        "next": "Continuer",
+        "try_live": "Essayer en Live",
+        "install_start": "Installer Eon OS",
+        "install_now": "Effacer et installer",
+        "refresh": "Actualiser",
+        "welcome_title": "Bienvenue dans Eon OS",
+        "welcome_sub": "Système de bureau rapide, minimaliste et sécurisé basé sur Alpine Linux, Linux 7.3 et Limine.",
+        "lang_label": "Langue",
+        "region_title": "Fuseau horaire et clavier",
+        "region_sub": "Choisissez votre fuseau horaire et la disposition du clavier.",
+        "sys_lang_title": "Langue du système",
+        "tz_title": "Fuseau horaire",
+        "kb_title": "Disposition du clavier",
+        "disk_title": "Sélectionner le disque cible",
+        "disk_sub": "Choisissez le disque où installer Eon OS. Toutes les données existantes sur ce disque seront effacées.",
+        "disk_group": "Disques disponibles",
+        "disk_warn": "Toutes les partitions du disque choisi seront définitivement supprimées et remplacées par GPT (1 Mio BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Aucun disque compatible trouvé",
+        "no_disk_desc": "Connectez un disque d'au moins 4 Gio (le média Live est masqué par sécurité) puis cliquez sur Actualiser.",
+        "acct_title": "Créer votre compte",
+        "acct_sub": "Configurez votre compte utilisateur principal et le nom de l'ordinateur.",
+        "fullname_label": "Nom complet",
+        "username_label": "Nom d'utilisateur",
+        "hostname_label": "Nom de l'ordinateur (Hostname)",
+        "password_label": "Mot de passe",
+        "confirm_pw_label": "Confirmer le mot de passe",
+        "err_username": "Le nom d'utilisateur doit commencer par une lettre minuscule ou '_', contenir uniquement [a-z0-9_-] et ne pas être 'root'.",
+        "err_hostname": "Le nom de l'ordinateur doit commencer par une lettre ou un chiffre et contenir uniquement lettres, chiffres ou '-'.",
+        "err_pw_empty": "Veuillez saisir un mot de passe.",
+        "err_pw_match": "Les mots de passe ne correspondent pas.",
+        "acct_ok": "Les informations du compte sont valides.",
+        "review_title": "Prêt à installer",
+        "review_sub": "Vérifiez attentivement votre configuration avant le partitionnement.",
+        "sum_disk": "Disque cible",
+        "sum_layout": "Schéma de partition",
+        "sum_layout_val": "GPT · 1 Mio BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Compte utilisateur",
+        "sum_host": "Nom de l'ordinateur",
+        "sum_lang": "Langue du système",
+        "sum_tz": "Fuseau horaire",
+        "sum_kb": "Clavier",
+        "confirm_wipe": "Je comprends que toutes les données du disque sélectionné seront définitivement effacées.",
+        "installing_title": "Installation d'Eon OS...",
+        "installing_sub": "Partitionnement du disque, copie de l'image système et configuration de Limine.",
+        "starting_backend": "Demande de privilèges administrateur et préparation du disque...",
+        "details_log": "Journal d'installation",
+        "done_title": "Eon OS est installé !",
+        "done_sub": "Vous pouvez maintenant redémarrer l'ordinateur et retirer le support d'installation, ou continuer la session Live.",
+        "reboot_now": "Redémarrer maintenant",
+        "continue_live": "Continuer en Live",
+        "fail_title": "Échec de l'installation",
+        "fail_sub": "Une erreur est survenue lors de l'installation. Consultez le journal ci-dessous pour plus de détails.",
+    },
+    "nl": {
+        "window_title": "Eon OS installeren",
+        "steps": ["Welkom", "Regio", "Schijf", "Account", "Overzicht", "Installatie"],
+        "back": "Terug",
+        "next": "Doorgaan",
+        "try_live": "Live-sessie proberen",
+        "install_start": "Eon OS installeren",
+        "install_now": "Wissen en installeren",
+        "refresh": "Vernieuwen",
+        "welcome_title": "Welkom bij Eon OS",
+        "welcome_sub": "Snelle, minimalistische en veilige desktop op basis van Alpine Linux, Linux 7.3 en Limine.",
+        "lang_label": "Taal",
+        "region_title": "Tijdzone en toetsenbord",
+        "region_sub": "Kies uw tijdzone en toetsenbordindeling voor het geïnstalleerde systeem.",
+        "sys_lang_title": "Systeemtaal",
+        "tz_title": "Tijdzone",
+        "kb_title": "Toetsenbordindeling",
+        "disk_title": "Doelschijf selecteren",
+        "disk_sub": "Kies de schijf waarop Eon OS wordt geïnstalleerd. Alle bestaande gegevens op deze schijf worden gewist.",
+        "disk_group": "Beschikbare schijven",
+        "disk_warn": "Alle partities op de gekozen schijf worden permanent verwijderd en vervangen door GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Geen geschikte schijf gevonden",
+        "no_disk_desc": "Sluit een schijf van minimaal 4 GiB aan (het Live-medium is verborgen voor veiligheid) en klik op Vernieuwen.",
+        "acct_title": "Account aanmaken",
+        "acct_sub": "Configureer uw primaire gebruikersaccount en computernaam.",
+        "fullname_label": "Volledige naam",
+        "username_label": "Gebruikersnaam",
+        "hostname_label": "Computernaam (Hostname)",
+        "password_label": "Wachtwoord",
+        "confirm_pw_label": "Wachtwoord bevestigen",
+        "err_username": "Gebruikersnaam moet beginnen met een kleine letter of '_', alleen [a-z0-9_-] bevatten en mag geen 'root' zijn.",
+        "err_hostname": "Computernaam moet beginnen met een letter of cijfer en mag alleen letters, cijfers of '-' bevatten.",
+        "err_pw_empty": "Voer een wachtwoord in.",
+        "err_pw_match": "Wachtwoorden komen niet overeen.",
+        "acct_ok": "Accountgegevens zijn in orde.",
+        "review_title": "Klaar om te installeren",
+        "review_sub": "Controleer uw configuratie zorgvuldig voordat de schijf wordt gepartitioneerd.",
+        "sum_disk": "Doelschijf",
+        "sum_layout": "Partitieschema",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Gebruikersaccount",
+        "sum_host": "Computernaam",
+        "sum_lang": "Systeemtaal",
+        "sum_tz": "Tijdzone",
+        "sum_kb": "Toetsenbord",
+        "confirm_wipe": "Ik begrijp dat alle gegevens op de geselecteerde schijf definitief worden gewist.",
+        "installing_title": "Eon OS wordt geïnstalleerd...",
+        "installing_sub": "Schijf partitioneren, systeem kopiëren en Limine-bootloader configureren.",
+        "starting_backend": "Beheerdersrechten opvragen en doelschijf voorbereiden...",
+        "details_log": "Installatielogboek",
+        "done_title": "Eon OS is geïnstalleerd!",
+        "done_sub": "U kunt de computer nu opnieuw opstarten en het installatiemedium verwijderen, of doorgaan in de Live-sessie.",
+        "reboot_now": "Nu herstarten",
+        "continue_live": "Doorgaan in Live",
+        "fail_title": "Installatie mislukt",
+        "fail_sub": "Er is een fout opgetreden tijdens de installatie. Bekijk het logboek hieronder voor details.",
+    },
+    "nb": {
+        "window_title": "Installer Eon OS",
+        "steps": ["Velkommen", "Region", "Disk", "Konto", "Oversikt", "Installasjon"],
+        "back": "Tilbake",
+        "next": "Fortsett",
+        "try_live": "Prøv Live-økt",
+        "install_start": "Installer Eon OS",
+        "install_now": "Slett og installer nå",
+        "refresh": "Oppdater",
+        "welcome_title": "Velkommen til Eon OS",
+        "welcome_sub": "Raskt, minimalistisk og herdet Alpine-skrivebord med Linux 7.3 og Limine.",
+        "lang_label": "Språk",
+        "region_title": "Tidssone og tastatur",
+        "region_sub": "Velg tidssone og tastaturoppsett for systemet.",
+        "sys_lang_title": "Systemspråk",
+        "tz_title": "Tidssone",
+        "kb_title": "Tastaturoppsett",
+        "disk_title": "Velg måldisk",
+        "disk_sub": "Velg disken der Eon OS skal installeres. Alle eksisterende data på valgt disk vil bli slettet.",
+        "disk_group": "Tilgjengelige lagringsenheter",
+        "disk_warn": "Alle partisjoner på valgt disk vil bli permanent slettet og erstattet med GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Ingen egnet disk funnet",
+        "no_disk_desc": "Koble til en disk på minst 4 GiB (Live-mediet er skjult av sikkerhetsgrunner) og klikk Oppdater.",
+        "acct_title": "Opprett konto",
+        "acct_sub": "Konfigurer hovedbrukerkontoen og datamaskinens navn.",
+        "fullname_label": "Fullt navn",
+        "username_label": "Brukernavn",
+        "hostname_label": "Datamaskinnavn (Hostname)",
+        "password_label": "Passord",
+        "confirm_pw_label": "Bekreft passord",
+        "err_username": "Brukernavn må starte med liten bokstav eller '_', inneholde bare [a-z0-9_-] og kan ikke være 'root'.",
+        "err_hostname": "Datamaskinnavn må starte med bokstav eller tall og inneholde bare bokstaver, tall eller '-'.",
+        "err_pw_empty": "Vennligst skriv inn et passord.",
+        "err_pw_match": "Passordene samsvarer ikke.",
+        "acct_ok": "Kontodetaljene ser bra ut.",
+        "review_title": "Klar til å installere",
+        "review_sub": "Se nøye gjennom oppsettet før disken partisjoneres.",
+        "sum_disk": "Måldisk",
+        "sum_layout": "Partisjonsoppsett",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Brukerkonto",
+        "sum_host": "Datamaskinnavn",
+        "sum_lang": "Systemspråk",
+        "sum_tz": "Tidssone",
+        "sum_kb": "Tastatur",
+        "confirm_wipe": "Jeg forstår at alle data på valgt disk blir slettet permanent.",
+        "installing_title": "Installerer Eon OS...",
+        "installing_sub": "Partisjonerer disk, kopierer systembilde og konfigurerer Limine-oppstartslaster.",
+        "starting_backend": "Ber om administratorrettigheter og forbereder måldisk...",
+        "details_log": "Installasjonslogg",
+        "done_title": "Eon OS er installert!",
+        "done_sub": "Du kan nå starte datamaskinen på nytt og fjerne installasjonsmediet, eller fortsette i Live-miljøet.",
+        "reboot_now": "Start på nytt nå",
+        "continue_live": "Fortsett i Live",
+        "fail_title": "Installasjonen mislyktes",
+        "fail_sub": "Det oppsto en feil under installasjonen. Sjekk loggen nedenfor for detaljer.",
+    },
+    "sv": {
+        "window_title": "Installera Eon OS",
+        "steps": ["Välkommen", "Region", "Disk", "Konto", "Översikt", "Installation"],
+        "back": "Tillbaka",
+        "next": "Fortsätt",
+        "try_live": "Prova Live-session",
+        "install_start": "Installera Eon OS",
+        "install_now": "Radera och installera",
+        "refresh": "Uppdatera",
+        "welcome_title": "Välkommen till Eon OS",
+        "welcome_sub": "Snabbt, minimalistiskt och härdat Alpine-skrivbord med Linux 7.3 och Limine.",
+        "lang_label": "Språk",
+        "region_title": "Tidszon och tangentbord",
+        "region_sub": "Välj tidszon och tangentbordslayout för det installerade systemet.",
+        "sys_lang_title": "Systemspråk",
+        "tz_title": "Tidszon",
+        "kb_title": "Tangentbordslayout",
+        "disk_title": "Välj måldisk",
+        "disk_sub": "Välj hårddisken där Eon OS ska installeras. Alla befintliga data på den valda disken raderas.",
+        "disk_group": "Tillgängliga lagringsenheter",
+        "disk_warn": "Alla partitioner på vald disk tas bort permanent och ersätts med GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Ingen lämplig disk hittades",
+        "no_disk_desc": "Anslut en disk på minst 4 GiB (Live-mediet döljs av säkerhetsskäl) och klicka på Uppdatera.",
+        "acct_title": "Skapa ditt konto",
+        "acct_sub": "Konfigurera ditt primära användarkonto och datorns värdnamn.",
+        "fullname_label": "Fullständigt namn",
+        "username_label": "Användarnamn",
+        "hostname_label": "Datornamn (Hostname)",
+        "password_label": "Lösenord",
+        "confirm_pw_label": "Bekräfta lösenord",
+        "err_username": "Användarnamnet måste börja med en liten bokstav eller '_', innehålla endast [a-z0-9_-] och får inte vara 'root'.",
+        "err_hostname": "Datornamnet måste börja med en bokstav eller siffra och innehålla endast bokstäver, siffror eller '-'.",
+        "err_pw_empty": "Ange ett lösenord.",
+        "err_pw_match": "Lösenorden matchar inte.",
+        "acct_ok": "Kontouppgifterna ser bra ut.",
+        "review_title": "Redo att installera",
+        "review_sub": "Granska din konfiguration noggrant innan disken partitioneras.",
+        "sum_disk": "Måldisk",
+        "sum_layout": "Partitionsschema",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Användarkonto",
+        "sum_host": "Datornamn",
+        "sum_lang": "Systemspråk",
+        "sum_tz": "Tidszon",
+        "sum_kb": "Tangentbord",
+        "confirm_wipe": "Jag förstår att alla data på vald disk raderas permanent.",
+        "installing_title": "Installerar Eon OS...",
+        "installing_sub": "Partitionerar disk, kopierar systemavbild och konfigurerar Limine.",
+        "starting_backend": "Begär administratörsbehörighet och förbereder måldisk...",
+        "details_log": "Installationslogg",
+        "done_title": "Eon OS är installerat!",
+        "done_sub": "Du kan nu starta om datorn och ta bort installationsmediet, eller fortsätta utforska Live-miljön.",
+        "reboot_now": "Starta om nu",
+        "continue_live": "Fortsätt i Live",
+        "fail_title": "Installationen misslyckades",
+        "fail_sub": "Ett fel uppstod under installationen. Kontrollera loggen nedan för detaljer.",
+    },
+    "fi": {
+        "window_title": "Asenna Eon OS",
+        "steps": ["Alku", "Alue", "Levy", "Tili", "Yhteenveto", "Asennus"],
+        "back": "Takaisin",
+        "next": "Jatka",
+        "try_live": "Kokeile Live-tilaa",
+        "install_start": "Asenna Eon OS",
+        "install_now": "Tyhjennä ja asenna",
+        "refresh": "Päivitä",
+        "welcome_title": "Tervetuloa Eon OS:ään",
+        "welcome_sub": "Nopea, minimalistinen ja turvallinen Alpine-pohjainen työpöytä Linux 7.3:lla ja Liminellä.",
+        "lang_label": "Kieli",
+        "region_title": "Aikavyöhyke ja näppäimistö",
+        "region_sub": "Valitse järjestelmän aikavyöhyke ja näppäimistöasettelu.",
+        "sys_lang_title": "Järjestelmän kieli",
+        "tz_title": "Aikavyöhyke",
+        "kb_title": "Näppäimistöasettelu",
+        "disk_title": "Valitse kohdelevy",
+        "disk_sub": "Valitse levy, jolle Eon OS asennetaan. Kaikki valitun levyn nykyiset tiedot tyhjennetään.",
+        "disk_group": "Käytettävissä olevat levyt",
+        "disk_warn": "Kaikki valitun levyn osiot poistetaan pysyvästi ja korvataan GPT-taululla (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Sopivaa levyä ei löytynyt",
+        "no_disk_desc": "Liitä vähintään 4 GiB:n levy (Live-media on piilotettu turvallisuussyistä) ja napsauta Päivitä.",
+        "acct_title": "Luo käyttäjätili",
+        "acct_sub": "Määritä ensisijainen käyttäjätili ja tietokoneen nimi.",
+        "fullname_label": "Koko nimi",
+        "username_label": "Käyttäjätunnus",
+        "hostname_label": "Tietokoneen nimi (Hostname)",
+        "password_label": "Salasana",
+        "confirm_pw_label": "Vahvista salasana",
+        "err_username": "Käyttäjätunnuksen on alettava pienellä kirjaimella tai '_', sisällettävä vain [a-z0-9_-] eikä se saa olla 'root'.",
+        "err_hostname": "Tietokoneen nimen on alettava kirjaimella tai numerolla ja sisällettävä vain kirjaimia, numeroita tai '-'.",
+        "err_pw_empty": "Anna salasana.",
+        "err_pw_match": "Salasanat eivät täsmää.",
+        "acct_ok": "Tilin tiedot ovat kunnossa.",
+        "review_title": "Valmis asennettavaksi",
+        "review_sub": "Tarkista asetukset huolellisesti ennen levyn osiointia.",
+        "sum_disk": "Kohdelevy",
+        "sum_layout": "Osiointikaavio",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Käyttäjätili",
+        "sum_host": "Tietokoneen nimi",
+        "sum_lang": "Järjestelmän kieli",
+        "sum_tz": "Aikavyöhyke",
+        "sum_kb": "Näppäimistö",
+        "confirm_wipe": "Ymmärrän, että kaikki valitun levyn tiedot poistetaan pysyvästi.",
+        "installing_title": "Asennetaan Eon OS...",
+        "installing_sub": "Osioidaan levyä, kopioidaan järjestelmäkuvaa ja määritetään Limine-käynnistyslatainta.",
+        "starting_backend": "Pyydetään ylläpitäjän oikeuksia ja valmistellaan levyä...",
+        "details_log": "Asennusloki",
+        "done_title": "Eon OS on asennettu!",
+        "done_sub": "Voit nyt käynnistää tietokoneen uudelleen ja poistaa asennusmedian, tai jatkaa Live-istunnossa.",
+        "reboot_now": "Käynnistä uudelleen",
+        "continue_live": "Jatka Live-tilassa",
+        "fail_title": "Asennus epäonnistui",
+        "fail_sub": "Asennuksen aikana tapahtui virhe. Katso lisätiedot alla olevasta lokista.",
+    },
+    "ro": {
+        "window_title": "Instalare Eon OS",
+        "steps": ["Bun venit", "Regiune", "Disc", "Cont", "Rezumat", "Instalare"],
+        "back": "Înapoi",
+        "next": "Continuă",
+        "try_live": "Încearcă Live",
+        "install_start": "Instalează Eon OS",
+        "install_now": "Șterge și instalează",
+        "refresh": "Reîmprospătează",
+        "welcome_title": "Bun venit în Eon OS",
+        "welcome_sub": "Sistem desktop rapid, minimalist și securizat bazat pe Alpine Linux, Linux 7.3 și Limine.",
+        "lang_label": "Limbă",
+        "region_title": "Fus orar și tastatură",
+        "region_sub": "Alegeți fusul orar și aspectul tastaturii pentru sistemul instalat.",
+        "sys_lang_title": "Limba sistemului",
+        "tz_title": "Fus orar",
+        "kb_title": "Aspect tastatură",
+        "disk_title": "Selectați discul țintă",
+        "disk_sub": "Alegeți discul pe care va fi instalat Eon OS. Toate datele existente de pe discul selectat vor fi șterse.",
+        "disk_group": "Unități de stocare disponibile",
+        "disk_warn": "Toate partițiile de pe discul ales vor fi șterse permanent și înlocuite cu GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Nu s-a găsit niciun disc potrivit",
+        "no_disk_desc": "Conectați o unitate de cel puțin 4 GiB (mediul Live este ascuns pentru siguranță) și faceți clic pe Reîmprospătează.",
+        "acct_title": "Creați contul dvs.",
+        "acct_sub": "Configurați contul principal de utilizator și numele calculatorului.",
+        "fullname_label": "Nume complet",
+        "username_label": "Nume utilizator",
+        "hostname_label": "Nume calculator (Hostname)",
+        "password_label": "Parolă",
+        "confirm_pw_label": "Confirmă parola",
+        "err_username": "Numele de utilizator trebuie să înceapă cu o literă mică sau '_', să conțină doar [a-z0-9_-] și să nu fie 'root'.",
+        "err_hostname": "Numele calculatorului trebuie să înceapă cu o literă/cifră și să conțină doar litere, cifre sau '-'.",
+        "err_pw_empty": "Introduceți o parolă.",
+        "err_pw_match": "Parolele nu coincid.",
+        "acct_ok": "Datele contului sunt corecte.",
+        "review_title": "Gata de instalare",
+        "review_sub": "Verificați cu atenție configurația înainte de partiționarea discului.",
+        "sum_disk": "Disc țintă",
+        "sum_layout": "Schemă de partiții",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Cont utilizator",
+        "sum_host": "Nume calculator",
+        "sum_lang": "Limba sistemului",
+        "sum_tz": "Fus orar",
+        "sum_kb": "Tastatură",
+        "confirm_wipe": "Înțeleg că toate datele de pe discul selectat vor fi șterse ireversibil.",
+        "installing_title": "Se instalează Eon OS...",
+        "installing_sub": "Partiționarea discului, copierea imaginii sistemului și configurarea Limine.",
+        "starting_backend": "Se solicită drepturi de administrator și se pregătește discul...",
+        "details_log": "Jurnal de instalare",
+        "done_title": "Eon OS a fost instalat!",
+        "done_sub": "Acum puteți reporni calculatorul și scoate mediul de instalare, sau puteți continua sesiunea Live.",
+        "reboot_now": "Repornește acum",
+        "continue_live": "Continuă Live",
+        "fail_title": "Instalarea a eșuat",
+        "fail_sub": "A apărut o eroare în timpul instalării. Verificați jurnalul de mai jos pentru detalii.",
+    },
+    "hu": {
+        "window_title": "Eon OS telepítése",
+        "steps": ["Üdvözlet", "Régió", "Lemez", "Fiók", "Összegzés", "Telepítés"],
+        "back": "Vissza",
+        "next": "Tovább",
+        "try_live": "Live kipróbálása",
+        "install_start": "Eon OS telepítése",
+        "install_now": "Törlés és telepítés",
+        "refresh": "Frissítés",
+        "welcome_title": "Üdvözli az Eon OS",
+        "welcome_sub": "Gyors, minimalista és biztonságos Alpine-alapú asztali rendszer Linux 7.3-mal és Limine-nal.",
+        "lang_label": "Nyelv",
+        "region_title": "Időzóna és billentyűzet",
+        "region_sub": "Válassza ki a rendszer időzónáját és billentyűzetkiosztását.",
+        "sys_lang_title": "Rendszernyelv",
+        "tz_title": "Időzóna",
+        "kb_title": "Billentyűzetkiosztás",
+        "disk_title": "Céllemez kiválasztása",
+        "disk_sub": "Válassza ki a meghajtót az Eon OS telepítéséhez. A kiválasztott lemezen lévő minden adat törlődik.",
+        "disk_group": "Elérhető meghajtók",
+        "disk_warn": "A kiválasztott lemez összes partíciója véglegesen törlődik és GPT váltja fel (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Nem található megfelelő lemez",
+        "no_disk_desc": "Csatlakoztasson legalább 4 GiB méretű meghajtót (a Live adathordozó biztonsági okokból rejtve van), majd kattintson a Frissítésre.",
+        "acct_title": "Fiók létrehozása",
+        "acct_sub": "Állítsa be az elsődleges felhasználói fiókot és a számítógép nevét.",
+        "fullname_label": "Teljes név",
+        "username_label": "Felhasználónév",
+        "hostname_label": "Számítógép neve (Hostname)",
+        "password_label": "Jelszó",
+        "confirm_pw_label": "Jelszó megerősítése",
+        "err_username": "A felhasználónévnek kisbetűvel vagy '_'-vel kell kezdődnie, csak [a-z0-9_-] karaktereket tartalmazhat, és nem lehet 'root'.",
+        "err_hostname": "A számítógép nevének betűvel vagy számmal kell kezdődnie, és csak betűket, számokat vagy '-' jelet tartalmazhat.",
+        "err_pw_empty": "Adjon meg egy jelszót.",
+        "err_pw_match": "A jelszavak nem egyeznek.",
+        "acct_ok": "A fiókadatok megfelelőek.",
+        "review_title": "Telepítésre kész",
+        "review_sub": "Ellenőrizze figyelmesen a beállításokat a particionálás előtt.",
+        "sum_disk": "Céllemez",
+        "sum_layout": "Partíciós séma",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Felhasználói fiók",
+        "sum_host": "Számítógép neve",
+        "sum_lang": "Rendszernyelv",
+        "sum_tz": "Időzóna",
+        "sum_kb": "Billentyűzet",
+        "confirm_wipe": "Megértettem, hogy a kiválasztott lemezen lévő minden adat véglegesen törlődik.",
+        "installing_title": "Az Eon OS telepítése...",
+        "installing_sub": "Lemez particionálása, rendszerkép másolása és a Limine rendszerbetöltő beállítása.",
+        "starting_backend": "Rendszergazdai jogosultság kérése és céllemez előkészítése...",
+        "details_log": "Telepítési napló",
+        "done_title": "Az Eon OS telepítve lett!",
+        "done_sub": "Most újraindíthatja a számítógépet és eltávolíthatja a telepítő adathordozót, vagy folytathatja a Live munkamenetet.",
+        "reboot_now": "Újraindítás most",
+        "continue_live": "Maradás Live módban",
+        "fail_title": "A telepítés sikertelen",
+        "fail_sub": "Hiba történt a telepítés során. A részletekért tekintse meg az alábbi naplót.",
+    },
+    "ka": {
+        "window_title": "Eon OS-ის ინსტალაცია",
+        "steps": ["მისალმება", "რეგიონი", "დისკი", "ანგარიში", "დადასტურება", "ინსტალაცია"],
+        "back": "უკან",
+        "next": "გაგრძელება",
+        "try_live": "Live რეჟიმი",
+        "install_start": "Eon OS-ის დაყენება",
+        "install_now": "წაშლა და დაყენება",
+        "refresh": "განახლება",
+        "welcome_title": "კეთილი იყოს თქვენი მობრძანება Eon OS-ში",
+        "welcome_sub": "სწრაფი, მინიმალისტური და დაცული Alpine-ზე დაფუძნებული სისტემა Linux 7.3-ით და Limine-ით.",
+        "lang_label": "ენა",
+        "region_title": "დროის სარტყელი და კლავიატურა",
+        "region_sub": "აირჩიეთ დროის სარტყელი და კლავიატურის განლაგება.",
+        "sys_lang_title": "სისტემის ენა",
+        "tz_title": "დროის სარტყელი",
+        "kb_title": "კლავიატურის განლაგება",
+        "disk_title": "აირჩიეთ სამიზნე დისკი",
+        "disk_sub": "აირჩიეთ დისკი Eon OS-ის დასაყენებლად. არჩეულ დისკზე არსებული ყველა მონაცემი წაიშლება.",
+        "disk_group": "ხელმისაწვდომი დისკები",
+        "disk_warn": "არჩეულ დისკზე ყველა დანაყოფი სამუდამოდ წაიშლება და ჩანაცვლდება GPT-ით (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "შესაფერისი დისკი ვერ მოიძებნა",
+        "no_disk_desc": "შეაერთეთ მინიმუმ 4 GiB დისკი (Live მედია უსაფრთხოებისთვის დამალულია) და დააჭირეთ განახლებას.",
+        "acct_title": "ანგარიშის შექმნა",
+        "acct_sub": "მოირგეთ მთავარი მომხმარებლის ანგარიში და კომპიუტერის სახელი.",
+        "fullname_label": "სრული სახელი",
+        "username_label": "მომხმარებლის სახელი",
+        "hostname_label": "კომპიუტერის სახელი (Hostname)",
+        "password_label": "პაროლი",
+        "confirm_pw_label": "დაადასტურეთ პაროლი",
+        "err_username": "მომხმარებლის სახელი უნდა იწყებოდეს პატარა ლათინური ასოთი ან '_', შეიცავდეს მხოლოდ [a-z0-9_-] და არ იყოს 'root'.",
+        "err_hostname": "კომპიუტერის სახელი უნდა იწყებოდეს ასოთი ან ციფრით და შეიცავდეს მხოლოდ ასოებს, ციფრებს ან '-'.",
+        "err_pw_empty": "გთხოვთ შეიყვანოთ პაროლი.",
+        "err_pw_match": "პაროლები არ ემთხვევა.",
+        "acct_ok": "ანგარიშის მონაცემები სწორია.",
+        "review_title": "მზადაა ინსტალაციისთვის",
+        "review_sub": "ყურადღებით შეამოწმეთ პარამეტრები დისკის დაყოფამდე.",
+        "sum_disk": "სამიზნე დისკი",
+        "sum_layout": "დანაყოფების სქემა",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "მომხმარებლის ანგარიში",
+        "sum_host": "კომპიუტერის სახელი",
+        "sum_lang": "სისტემის ენა",
+        "sum_tz": "დროის სარტყელი",
+        "sum_kb": "კლავიატურა",
+        "confirm_wipe": "მესმის, რომ არჩეულ დისკზე არსებული ყველა მონაცემი სამუდამოდ წაიშლება.",
+        "installing_title": "Eon OS-ის ინსტალაცია...",
+        "installing_sub": "დისკის დაყოფა, სისტემის კოპირება და Limine ჩამტვირთავის გამართვა.",
+        "starting_backend": "ადმინისტრატორის უფლებების მოთხოვნა და დისკის მომზადება...",
+        "details_log": "ინსტალაციის ჟურნალი",
+        "done_title": "Eon OS დაყენებულია!",
+        "done_sub": "ახლა შეგიძლიათ გადატვირთოთ კომპიუტერი და ამოიღოთ საინსტალაციო მედია, ან გააგრძელოთ Live სესია.",
+        "reboot_now": "გადატვირთვა",
+        "continue_live": "Live-ში დარჩენა",
+        "fail_title": "ინსტალაცია ვერ შესრულდა",
+        "fail_sub": "ინსტალაციის დროს მოხდა შეცდომა. დეტალებისთვის იხილეთ ჟურნალი ქვემოთ.",
+    },
+    "hy": {
+        "window_title": "Eon OS-ի տեղադրում",
+        "steps": ["Ողջույն", "Տարածաշրջան", "Սկավառակ", "Հաշիվ", "Ամփոփում", "Տեղադրում"],
+        "back": "Հետ",
+        "next": "Շարունակել",
+        "try_live": "Փորձել Live",
+        "install_start": "Տեղադրել Eon OS",
+        "install_now": "Ջնջել և տեղադրել",
+        "refresh": "Թարմացնել",
+        "welcome_title": "Բարի գալուստ Eon OS",
+        "welcome_sub": "Արագ, մինիմալիստական և պաշտպանված համակարգ՝ Alpine Linux-ի, Linux 7.3-ի և Limine-ի հիմքով։",
+        "lang_label": "Լեզու",
+        "region_title": "Ժամային գոտի և ստեղնաշար",
+        "region_sub": "Ընտրեք համակարգի ժամային գոտին և ստեղնաշարի դասավորությունը։",
+        "sys_lang_title": "Համակարգի լեզու",
+        "tz_title": "Ժամային գոտի",
+        "kb_title": "Ստեղնաշարի դասավորություն",
+        "disk_title": "Ընտրեք նպատակային սկավառակը",
+        "disk_sub": "Ընտրեք սկավառակը Eon OS-ը տեղադրելու համար։ Ընտրված սկավառակի բոլոր տվյալները կջնջվեն։",
+        "disk_group": "Հասանելի կրիչներ",
+        "disk_warn": "Ընտրված սկավառակի բոլոր բաժինները մշտապես կջնջվեն և կփոխարինվեն GPT-ով (1 MiB BIOS + EFI /boot + ext4 /)։",
+        "no_disk_title": "Հարմար սկավառակ չի գտնվել",
+        "no_disk_desc": "Միացրեք առնվազն 4 GiB կրիչ (Live կրիչը թաքցված է անվտանգության համար) և սեղմեք «Թարմացնել»։",
+        "acct_title": "Ստեղծեք ձեր հաշիվը",
+        "acct_sub": "Կարգավորեք հիմնական օգտատիրոջ հաշիվը և համակարգչի անունը։",
+        "fullname_label": "Ամբողջական անուն",
+        "username_label": "Օգտատիրոջ անուն",
+        "hostname_label": "Համակարգչի անուն (Hostname)",
+        "password_label": "Գաղտնաբառ",
+        "confirm_pw_label": "Հաստատել գաղտնաբառը",
+        "err_username": "Օգտատիրոջ անունը պետք է սկսվի փոքրատառով կամ '_', պարունակի միայն [a-z0-9_-] և չլինի 'root'։",
+        "err_hostname": "Համակարգչի անունը պետք է սկսվի տառով կամ թվով և պարունակի միայն տառեր, թվեր կամ '-'։",
+        "err_pw_empty": "Մուտքագրեք գաղտնաբառ։",
+        "err_pw_match": "Գաղտնաբառերը չեն համընկնում։",
+        "acct_ok": "Հաշվի տվյալները ճիշտ են։",
+        "review_title": "Պատրաստ է տեղադրման",
+        "review_sub": "Ուշադիր ստուգեք կարգավորումները սկավառակը բաժանելուց առաջ։",
+        "sum_disk": "Նպատակային սկավառակ",
+        "sum_layout": "Բաժինների սխեմա",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Օգտատիրոջ հաշիվ",
+        "sum_host": "Համակարգչի անուն",
+        "sum_lang": "Համակարգի լեզու",
+        "sum_tz": "Ժամային գոտի",
+        "sum_kb": "Ստեղնաշար",
+        "confirm_wipe": "Ես հասկանում եմ, որ ընտրված սկավառակի բոլոր տվյալները անդառնալիորեն կջնջվեն։",
+        "installing_title": "Eon OS-ի տեղադրում...",
+        "installing_sub": "Սկավառակի բաժանում, համակարգի պատճենում և Limine բեռնիչի կարգավորում։",
+        "starting_backend": "Ադմինիստրատորի իրավունքների հարցում և սկավառակի նախապատրաստում...",
+        "details_log": "Տեղադրման մատյան",
+        "done_title": "Eon OS-ը տեղադրված է։",
+        "done_sub": "Այժմ կարող եք վերագործարկել համակարգիչը և հանել տեղադրման կրիչը, կամ շարունակել Live միջավայրում։",
+        "reboot_now": "Վերագործարկել հիմա",
+        "continue_live": "Մնալ Live-ում",
+        "fail_title": "Տեղադրումը ձախողվեց",
+        "fail_sub": "Տեղադրման ընթացքում սխալ տեղի ունեցավ։ Մանրամասների համար տեսեք ստորև մատյանը։",
+    },
+    "kk": {
+        "window_title": "Eon OS орнату",
+        "steps": ["Бастау", "Аймақ", "Диск", "Тіркелгі", "Шолу", "Орнату"],
+        "back": "Артқа",
+        "next": "Жалғастыру",
+        "try_live": "Live режимі",
+        "install_start": "Eon OS орнату",
+        "install_now": "Тазалап орнату",
+        "refresh": "Жаңарту",
+        "welcome_title": "Eon OS жүйесіне қош келдіңіз",
+        "welcome_sub": "Alpine Linux, Linux 7.3 ядросы және Limine негізіндегі жылдам, минималистік және қорғалған жүйе.",
+        "lang_label": "Тіл",
+        "region_title": "Уақыт белдеуі және пернетақта",
+        "region_sub": "Орнатылатын жүйе үшін уақыт белдеуі мен пернетақта орналасуын таңдаңыз.",
+        "sys_lang_title": "Жүйе тілі",
+        "tz_title": "Уақыт белдеуі",
+        "kb_title": "Пернетақта орналасуы",
+        "disk_title": "Мақсатты дискіні таңдау",
+        "disk_sub": "Eon OS орнатылатын дискіні таңдаңыз. Таңдалған дискідегі барлық деректер өшіріледі.",
+        "disk_group": "Қолжетімді дискілер",
+        "disk_warn": "Таңдалған дискідегі барлық бөлімдер біржола өшіріліп, GPT (1 MiB BIOS + EFI /boot + ext4 /) ауыстырылады.",
+        "no_disk_title": "Қолайлы диск табылмады",
+        "no_disk_desc": "Кемінде 4 GiB болатын дискіні қосып (Live тасымалдағышы қауіпсіздік үшін жасырылған), «Жаңарту» батырмасын басыңыз.",
+        "acct_title": "Тіркелгі жасау",
+        "acct_sub": "Негізгі пайдаланушы тіркелгісін және компьютер атауын баптаңыз.",
+        "fullname_label": "Толық аты",
+        "username_label": "Пайдаланушы аты",
+        "hostname_label": "Компьютер атауы (Hostname)",
+        "password_label": "Құпиясөз",
+        "confirm_pw_label": "Құпиясөзді растау",
+        "err_username": "Пайдаланушы аты кіші әріппен немесе '_' таңбасымен басталып, тек [a-z0-9_-] қамтуы керек және 'root' болмауы тиіс.",
+        "err_hostname": "Компьютер атауы әріппен немесе санмен басталып, тек әріптер, сандар немесе '-' қамтуы керек.",
+        "err_pw_empty": "Құпиясөзді енгізіңіз.",
+        "err_pw_match": "Құпиясөздер сәйкес келмейді.",
+        "acct_ok": "Тіркелгі деректері дұрыс.",
+        "review_title": "Орнатуға дайын",
+        "review_sub": "Дискіні бөлмес бұрын баптауларды мұқият тексеріңіз.",
+        "sum_disk": "Мақсатты диск",
+        "sum_layout": "Бөлімдер сызбасы",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Пайдаланушы тіркелгісі",
+        "sum_host": "Компьютер атауы",
+        "sum_lang": "Жүйе тілі",
+        "sum_tz": "Уақыт белдеуі",
+        "sum_kb": "Пернетақта",
+        "confirm_wipe": "Таңдалған дискідегі барлық деректердің қайтарымсыз өшірілетінін түсінемін.",
+        "installing_title": "Eon OS орнатылуда...",
+        "installing_sub": "Дискіні бөлу, жүйені көшіру және Limine жүктегішін баптау.",
+        "starting_backend": "Әкімші құқықтарын сұрау және дискіні дайындау...",
+        "details_log": "Орнату журналы",
+        "done_title": "Eon OS орнатылды!",
+        "done_sub": "Енді компьютерді қайта іске қосып, орнату тасымалдағышын алуға немесе Live сеансын жалғастыруға болады.",
+        "reboot_now": "Қазір қайта іске қосу",
+        "continue_live": "Live-та қалу",
+        "fail_title": "Орнату сәтсіз аяқталды",
+        "fail_sub": "Орнату кезінде қате орын алды. Толығырақ төмендегі журналдан қараңыз.",
+    },
+    "pt_BR": {
+        "window_title": "Instalar o EON OS",
+        "steps": ["Início", "Região", "Disco", "Conta", "Revisão", "Instalar"],
+        "back": "Voltar",
+        "next": "Continuar",
+        "try_live": "Testar Sessão Live",
+        "install_start": "Instalar o EON OS",
+        "install_now": "Apagar e Instalar Agora",
+        "refresh": "Atualizar",
+        "welcome_title": "Bem-vindo ao EON OS",
+        "welcome_sub": "Sistema desktop leve, minimalista e seguro baseado em Alpine Linux, Linux 7.3 e Limine.",
+        "lang_label": "Idioma",
+        "region_title": "Fuso Horário e Teclado",
+        "region_sub": "Escolha o fuso horário do sistema e o layout de teclado.",
+        "sys_lang_title": "Idioma do Sistema",
+        "tz_title": "Fuso Horário",
+        "kb_title": "Layout do Teclado",
+        "disk_title": "Selecionar Disco de Destino",
+        "disk_sub": "Escolha o disco onde o EON OS será instalado. Todos os dados existentes no disco selecionado serão apagados.",
+        "disk_group": "Discos Disponíveis",
+        "disk_warn": "Todas as partições do disco escolhido serão excluídas permanentemente e substituídas por GPT (1 MiB BIOS + EFI /boot + ext4 /).",
+        "no_disk_title": "Nenhum Disco Adequado Encontrado",
+        "no_disk_desc": "Conecte um disco interno ou externo de pelo menos 4 GiB (o disco Live é ocultado por segurança) e clique em Atualizar.",
+        "acct_title": "Criar Sua Conta",
+        "acct_sub": "Configure sua conta de usuário principal e o nome do computador.",
+        "fullname_label": "Nome Completo",
+        "username_label": "Nome de Usuário",
+        "hostname_label": "Nome do Computador (Hostname)",
+        "password_label": "Senha",
+        "confirm_pw_label": "Confirmar Senha",
+        "err_username": "O nome de usuário deve começar com letra minúscula ou '_', conter apenas [a-z0-9_-] e não pode ser 'root'.",
+        "err_hostname": "O nome do computador deve começar com letra ou número e conter apenas letras, dígitos ou '-'.",
+        "err_pw_empty": "Por favor, digite uma senha.",
+        "err_pw_match": "As senhas não coincidem.",
+        "acct_ok": "Os dados da conta estão corretos.",
+        "review_title": "Pronto para Instalar",
+        "review_sub": "Revise todas as configurações com atenção antes de particionar o disco.",
+        "sum_disk": "Disco de Destino",
+        "sum_layout": "Esquema de Partições",
+        "sum_layout_val": "GPT · 1 MiB BIOS + FAT32 ESP (/boot) + ext4 (/) · Limine",
+        "sum_user": "Conta de Usuário",
+        "sum_host": "Nome do Computador",
+        "sum_lang": "Idioma do Sistema",
+        "sum_tz": "Fuso Horário",
+        "sum_kb": "Teclado",
+        "confirm_wipe": "Entendo que todos os dados no disco selecionado serão apagados permanentemente.",
+        "installing_title": "Instalando o EON OS...",
+        "installing_sub": "Particionando o disco, copiando o sistema e configurando o carregador Limine.",
+        "starting_backend": "Solicitando privilégios de administrador e preparando o disco...",
+        "details_log": "Registro da Instalação",
+        "done_title": "EON OS Instalado!",
+        "done_sub": "Agora você pode reiniciar o computador e remover a mídia de instalação ou continuar na sessão Live.",
+        "reboot_now": "Reiniciar Agora",
+        "continue_live": "Continuar no Live",
+        "fail_title": "Falha na Instalação",
+        "fail_sub": "Ocorreu um erro durante a instalação. Veja o registro abaixo para mais detalhes.",
+    },
+}
+
+
+def find_asset(*candidates: str) -> str | None:
+    here = Path(__file__).resolve().parent
+    for cand in candidates:
+        p = Path(cand) if os.path.isabs(cand) else (here / cand)
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def list_timezones() -> list[str]:
+    zi_root = Path("/usr/share/zoneinfo")
+    zones: list[str] = []
+    skip_dirs = {"posix", "right", "Etc"}
+    if zi_root.is_dir():
+        for root, dirs, files in os.walk(zi_root):
+            dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+            rel = Path(root).relative_to(zi_root)
+            for fname in sorted(files):
+                if fname.endswith((".tab", ".list")) or fname in ("leapseconds", "tzdata.zi", "zonenow.tab"):
+                    continue
+                tz = str(rel / fname) if str(rel) != "." else fname
+                if "/" in tz or tz == "UTC":
+                    zones.append(tz)
+    ordered = [tz for tz in PRIORITY_TIMEZONES if tz in zones]
+    rest = sorted(set(zones) - set(ordered))
+    return ordered + rest if (ordered or rest) else list(PRIORITY_TIMEZONES)
+
+
+def format_size(size_bytes: int) -> str:
+    gib = size_bytes / (1024 ** 3)
+    if gib >= 1000:
+        return f"{size_bytes / (1024 ** 4):.2f} TiB ({size_bytes / (1000 ** 4):.2f} TB)"
+    return f"{gib:.1f} GiB ({size_bytes / (1000 ** 3):.0f} GB)"
+
+
+def detect_live_boot_disk() -> str | None:
+    try:
+        dev = subprocess.check_output(["blkid", "-L", "EON_OS"], text=True, stderr=subprocess.DEVNULL).strip()
+        if not dev:
+            return None
+        pkname = subprocess.check_output(
+            ["lsblk", "-no", "PKNAME", dev], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        if pkname:
+            return f"/dev/{pkname}"
+        return dev
+    except Exception:
+        return None
+
+
+def discover_disks() -> list[dict]:
+    live_disk = detect_live_boot_disk()
+    try:
+        raw = subprocess.check_output(
+            ["lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,MODEL,TRAN,RM,TYPE"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        data = json.loads(raw)
+    except Exception:
+        return []
+
+    disks = []
+    for dev in data.get("blockdevices", []):
+        if dev.get("type") != "disk":
+            continue
+        name = dev.get("name", "")
+        if not name or name.startswith(("loop", "ram", "zram", "sr", "fd")):
+            continue
+        path = f"/dev/{name}"
+        if live_disk and path == live_disk:
+            continue
+        try:
+            size_bytes = int(dev.get("size") or 0)
+        except (TypeError, ValueError):
+            size_bytes = 0
+        if size_bytes < MIN_DISK_BYTES:
+            continue
+        model = (dev.get("model") or "").strip() or "Virtual / Generic Drive"
+        tran = (dev.get("tran") or "").upper() or ("USB" if dev.get("rm") else "BLOCK")
+        disks.append(
+            {
+                "path": path,
+                "name": name,
+                "size_bytes": size_bytes,
+                "size_str": format_size(size_bytes),
+                "model": model,
+                "tran": tran,
+            }
+        )
+    return disks
+
+
+class DoneBadgePaintable(GObject.Object, Gdk.Paintable):
+    """Crisp vector Obsidian+Cyan completion badge independent of icon themes or SVG sandboxes."""
+
+    SIZE = 92
+
+    def do_get_intrinsic_width(self) -> int:
+        return self.SIZE
+
+    def do_get_intrinsic_height(self) -> int:
+        return self.SIZE
+
+    def do_snapshot(self, snapshot: Gdk.Snapshot, width: float, height: float) -> None:
+        size = min(width, height)
+        if size <= 0.0:
+            return
+        cx = width * 0.5
+        cy = height * 0.5
+        radius = size * 0.44
+        rect = Graphene.Rect().init(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
+        rounded = Gsk.RoundedRect()
+        rounded.init_from_rect(rect, radius)
+
+        snapshot.push_rounded_clip(rounded)
+        fill_col = Gdk.RGBA()
+        fill_col.parse("rgba(0, 229, 255, 0.14)")
+        snapshot.append_color(fill_col, rect)
+        snapshot.pop()
+
+        ring_col = Gdk.RGBA()
+        ring_col.parse("#37C7C9")
+        snapshot.append_border(rounded, [max(2.0, size * 0.036)] * 4, [ring_col] * 4)
+
+        pb = Gsk.PathBuilder()
+        pb.move_to(cx - size * 0.18, cy + size * 0.01)
+        pb.line_to(cx - size * 0.04, cy + size * 0.15)
+        pb.line_to(cx + size * 0.21, cy - size * 0.14)
+        stroke = Gsk.Stroke.new(max(3.0, size * 0.075))
+        stroke.set_line_cap(Gsk.LineCap.ROUND)
+        stroke.set_line_join(Gsk.LineJoin.ROUND)
+        check_col = Gdk.RGBA()
+        check_col.parse("#6AF2F4")
+        snapshot.append_stroke(pb.to_path(), stroke, check_col)
+
+
+class EonInstallerWindow(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application):
+        super().__init__(application=app)
+        self.lang_idx = self._detect_initial_lang_index()
+        self.lang = LANGUAGES[self.lang_idx][0]
+        self.current_step = 0
+        self.disks: list[dict] = []
+        self.selected_disk: dict | None = None
+        self.disk_buttons: list[Gtk.CheckButton] = []
+        self.installing = False
+        self.timezones = list_timezones()
+
+        self.set_default_size(840, 620)
+        self.set_size_request(760, 560)
+        self.set_icon_name("eon-os-logo")
+        self.add_css_class("eon-window")
+
+        self._build_ui()
+        self._apply_language_selection(self.lang_idx, sync_region=True)
+        self._go_to_step(0)
+
+    @staticmethod
+    def _detect_initial_lang_index() -> int:
+        env_lang = (os.environ.get("LC_ALL") or os.environ.get("LANG") or "").split(".", 1)[0].lower()
+        prefix = env_lang.split("_", 1)[0]
+        for idx, (code, _, _, _, _) in enumerate(LANGUAGES):
+            if code == prefix:
+                return idx
+        return 0
+
+    def t(self, key: str) -> str:
+        return STRINGS.get(self.lang, STRINGS["en"])[key]
+
+    def _build_ui(self):
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.set_content(root_box)
+
+        # HeaderBar with step pills
+        self.header = Adw.HeaderBar()
+        self.header.add_css_class("eon-header")
+        self.step_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.step_box.set_halign(Gtk.Align.CENTER)
+        self.step_pills: list[Gtk.Label] = []
+        for idx in range(6):
+            pill = Gtk.Label()
+            pill.add_css_class("step-pill")
+            self.step_pills.append(pill)
+            self.step_box.append(pill)
+        self.header.set_title_widget(self.step_box)
+        root_box.append(self.header)
+
+        # Stack of wizard pages
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.stack.set_transition_duration(240)
+        self.stack.set_vexpand(True)
+        root_box.append(self.stack)
+
+        self._build_page_welcome()
+        self._build_page_region()
+        self._build_page_disk()
+        self._build_page_account()
+        self._build_page_confirm()
+        self._build_page_install()
+        self._build_page_done()
+
+        # Footer navigation bar (hidden on welcome/installing/done)
+        self.footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.footer.set_margin_start(28)
+        self.footer.set_margin_end(28)
+        self.footer.set_margin_top(10)
+        self.footer.set_margin_bottom(20)
+
+        self.back_btn = Gtk.Button()
+        self.back_btn.add_css_class("eon-secondary-btn")
+        self.back_btn.connect("clicked", self._on_back)
+        self.footer.append(self.back_btn)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        self.footer.append(spacer)
+
+        self.next_btn = Gtk.Button()
+        self.next_btn.add_css_class("eon-primary-btn")
+        self.next_btn.connect("clicked", self._on_next)
+        self.footer.append(self.next_btn)
+
+        root_box.append(self.footer)
+
+    def _wrap_page(self, inner: Gtk.Widget) -> Gtk.Widget:
+        clamp = Adw.Clamp()
+        clamp.set_maximum_size(680)
+        clamp.set_margin_start(28)
+        clamp.set_margin_end(28)
+        clamp.set_margin_top(16)
+        clamp.set_margin_bottom(12)
+        clamp.set_child(inner)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_child(clamp)
+        return scroll
+
+    def _build_page_welcome(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+
+        logo_path = find_asset(
+            "/usr/share/pixmaps/eon-os-logo.png",
+            "../Logo.png",
+            "/usr/share/pixmaps/eon-os-logo.svg",
+            "../Logo.svg",
+        )
+        if logo_path:
+            pic = Gtk.Picture.new_for_filename(logo_path)
+            pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+            pic.set_can_shrink(True)
+            pic.set_size_request(112, 112)
+            pic.set_halign(Gtk.Align.CENTER)
+            box.append(pic)
+
+        self.welcome_title_lbl = Gtk.Label()
+        self.welcome_title_lbl.add_css_class("eon-hero-title")
+        self.welcome_title_lbl.set_halign(Gtk.Align.CENTER)
+        box.append(self.welcome_title_lbl)
+
+        self.welcome_sub_lbl = Gtk.Label()
+        self.welcome_sub_lbl.add_css_class("eon-subtitle")
+        self.welcome_sub_lbl.set_wrap(True)
+        self.welcome_sub_lbl.set_justify(Gtk.Justification.CENTER)
+        self.welcome_sub_lbl.set_max_width_chars(56)
+        box.append(self.welcome_sub_lbl)
+
+        badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        badges.set_halign(Gtk.Align.CENTER)
+        for text in ("Alpine 3.25", "Linux 7.3", "Eon COSMIC", "Limine + ZRAM"):
+            b = Gtk.Label(label=text)
+            b.add_css_class("eon-badge")
+            badges.append(b)
+        box.append(badges)
+
+        # Single unified language selector button (controls both installer UI and installed system language)
+        lang_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        lang_card.add_css_class("eon-card")
+        lang_card.add_css_class("eon-lang-card")
+        lang_card.set_halign(Gtk.Align.CENTER)
+
+        display = Gdk.Display.get_default()
+        if display is not None and Gtk.IconTheme.get_for_display(display).has_icon("preferences-desktop-locale-symbolic"):
+            lang_icon = Gtk.Image.new_from_icon_name("preferences-desktop-locale-symbolic")
+            lang_icon.add_css_class("eon-lang-icon")
+            lang_card.append(lang_icon)
+
+        self.lang_title_lbl = Gtk.Label()
+        self.lang_title_lbl.add_css_class("eon-lang-label")
+        lang_card.append(self.lang_title_lbl)
+
+        lang_model = Gtk.StringList.new([label for _, _, label, _, _ in LANGUAGES])
+        self.lang_dropdown = Gtk.DropDown(
+            model=lang_model,
+            expression=Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"),
+        )
+        self.lang_dropdown.set_enable_search(True)
+        self.lang_dropdown.set_selected(self.lang_idx)
+        self.lang_dropdown.add_css_class("eon-lang-dropdown")
+        self.lang_dropdown.connect("notify::selected", self._on_lang_selected)
+        lang_card.append(self.lang_dropdown)
+        box.append(lang_card)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        actions.set_halign(Gtk.Align.CENTER)
+        actions.set_margin_top(6)
+
+        self.try_live_btn = Gtk.Button()
+        self.try_live_btn.add_css_class("eon-secondary-btn")
+        self.try_live_btn.connect("clicked", lambda *_: self.close())
+        actions.append(self.try_live_btn)
+
+        self.start_install_btn = Gtk.Button()
+        self.start_install_btn.add_css_class("eon-primary-btn")
+        self.start_install_btn.connect("clicked", lambda *_: self._go_to_step(1))
+        actions.append(self.start_install_btn)
+
+        box.append(actions)
+        self.stack.add_named(self._wrap_page(box), "step0")
+
+    def _build_page_region(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+
+        self.region_title_lbl = Gtk.Label(xalign=0)
+        self.region_title_lbl.add_css_class("eon-section-title")
+        box.append(self.region_title_lbl)
+
+        self.region_sub_lbl = Gtk.Label(xalign=0)
+        self.region_sub_lbl.add_css_class("eon-subtitle")
+        self.region_sub_lbl.set_wrap(True)
+        box.append(self.region_sub_lbl)
+
+        group = Adw.PreferencesGroup()
+
+        tz_model = Gtk.StringList.new(self.timezones)
+        self.tz_row = Adw.ComboRow()
+        self.tz_row.set_model(tz_model)
+        self.tz_row.set_enable_search(True)
+        self.tz_row.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        if "Europe/Kyiv" in self.timezones:
+            self.tz_row.set_selected(self.timezones.index("Europe/Kyiv"))
+        group.add(self.tz_row)
+
+        kb_model = Gtk.StringList.new([label for _, label in KEYBOARD_LAYOUTS])
+        self.kb_row = Adw.ComboRow()
+        self.kb_row.set_model(kb_model)
+        self.kb_row.set_selected(0)
+        group.add(self.kb_row)
+
+        box.append(group)
+        self.stack.add_named(self._wrap_page(box), "step1")
+
+    def _build_page_disk(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        titles.set_hexpand(True)
+        self.disk_title_lbl = Gtk.Label(xalign=0)
+        self.disk_title_lbl.add_css_class("eon-section-title")
+        titles.append(self.disk_title_lbl)
+        self.disk_sub_lbl = Gtk.Label(xalign=0)
+        self.disk_sub_lbl.add_css_class("eon-subtitle")
+        self.disk_sub_lbl.set_wrap(True)
+        titles.append(self.disk_sub_lbl)
+        top_row.append(titles)
+
+        self.refresh_disk_btn = Gtk.Button()
+        self.refresh_disk_btn.add_css_class("eon-secondary-btn")
+        self.refresh_disk_btn.set_valign(Gtk.Align.CENTER)
+        self.refresh_disk_btn.connect("clicked", lambda *_: self._refresh_disks())
+        top_row.append(self.refresh_disk_btn)
+        box.append(top_row)
+
+        self.disk_list_box = Gtk.ListBox()
+        self.disk_list_box.add_css_class("boxed-list")
+        self.disk_list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        box.append(self.disk_list_box)
+
+        self.no_disk_status = Adw.StatusPage()
+        self.no_disk_status.set_icon_name("drive-harddisk-symbolic")
+        self.no_disk_status.set_visible(False)
+        box.append(self.no_disk_status)
+
+        warn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        warn_box.add_css_class("eon-warning-card")
+        display = Gdk.Display.get_default()
+        warn_icon_name = "dialog-warning-symbolic"
+        if display is not None and not Gtk.IconTheme.get_for_display(display).has_icon(warn_icon_name):
+            warn_icon_name = "dialog-information-symbolic"
+        warn_icon = Gtk.Image.new_from_icon_name(warn_icon_name)
+        warn_box.append(warn_icon)
+        self.disk_warn_lbl = Gtk.Label(xalign=0)
+        self.disk_warn_lbl.set_wrap(True)
+        warn_box.append(self.disk_warn_lbl)
+        box.append(warn_box)
+
+        self.stack.add_named(self._wrap_page(box), "step2")
+
+    def _build_page_account(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        self.acct_title_lbl = Gtk.Label(xalign=0)
+        self.acct_title_lbl.add_css_class("eon-section-title")
+        box.append(self.acct_title_lbl)
+
+        self.acct_sub_lbl = Gtk.Label(xalign=0)
+        self.acct_sub_lbl.add_css_class("eon-subtitle")
+        self.acct_sub_lbl.set_wrap(True)
+        box.append(self.acct_sub_lbl)
+
+        group = Adw.PreferencesGroup()
+
+        self.fullname_entry = Adw.EntryRow()
+        self.fullname_entry.set_text("Eon User")
+        group.add(self.fullname_entry)
+
+        self.username_entry = Adw.EntryRow()
+        self.username_entry.set_text("eon")
+        group.add(self.username_entry)
+
+        self.hostname_entry = Adw.EntryRow()
+        self.hostname_entry.set_text("eon-os")
+        group.add(self.hostname_entry)
+
+        self.pw_entry = Adw.PasswordEntryRow()
+        group.add(self.pw_entry)
+
+        self.pw_confirm_entry = Adw.PasswordEntryRow()
+        group.add(self.pw_confirm_entry)
+
+        for entry in (
+            self.fullname_entry,
+            self.username_entry,
+            self.hostname_entry,
+            self.pw_entry,
+            self.pw_confirm_entry,
+        ):
+            entry.connect("changed", lambda *_: self._validate_account())
+
+        box.append(group)
+
+        self.acct_status_lbl = Gtk.Label(xalign=0)
+        self.acct_status_lbl.set_wrap(True)
+        box.append(self.acct_status_lbl)
+
+        self.stack.add_named(self._wrap_page(box), "step3")
+
+    def _build_page_confirm(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+
+        self.review_title_lbl = Gtk.Label(xalign=0)
+        self.review_title_lbl.add_css_class("eon-section-title")
+        box.append(self.review_title_lbl)
+
+        self.review_sub_lbl = Gtk.Label(xalign=0)
+        self.review_sub_lbl.add_css_class("eon-subtitle")
+        self.review_sub_lbl.set_wrap(True)
+        box.append(self.review_sub_lbl)
+
+        summary_group = Adw.PreferencesGroup()
+        self.sum_rows: dict[str, Adw.ActionRow] = {}
+        for key in ("disk", "layout", "user", "host", "lang", "tz", "kb"):
+            row = Adw.ActionRow()
+            row.set_activatable(False)
+            self.sum_rows[key] = row
+            summary_group.add(row)
+        box.append(summary_group)
+
+        confirm_group = Adw.PreferencesGroup()
+        self.wipe_switch = Adw.SwitchRow()
+        self.wipe_switch.set_active(False)
+        self.wipe_switch.connect("notify::active", lambda *_: self._update_nav_buttons())
+        confirm_group.add(self.wipe_switch)
+        box.append(confirm_group)
+
+        self.stack.add_named(self._wrap_page(box), "step4")
+
+    def _build_page_install(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_valign(Gtk.Align.CENTER)
+
+        self.install_title_lbl = Gtk.Label(xalign=0)
+        self.install_title_lbl.add_css_class("eon-section-title")
+        box.append(self.install_title_lbl)
+
+        self.install_sub_lbl = Gtk.Label(xalign=0)
+        self.install_sub_lbl.add_css_class("eon-subtitle")
+        self.install_sub_lbl.set_wrap(True)
+        box.append(self.install_sub_lbl)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.add_css_class("eon-card")
+
+        self.progress_bar = Gtk.ProgressBar()
+        self.progress_bar.add_css_class("eon-progress")
+        self.progress_bar.set_fraction(0.02)
+        card.append(self.progress_bar)
+
+        self.progress_status_lbl = Gtk.Label(xalign=0)
+        self.progress_status_lbl.set_wrap(True)
+        card.append(self.progress_status_lbl)
+        box.append(card)
+
+        self.fail_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.fail_banner.add_css_class("eon-error-card")
+        self.fail_banner.set_visible(False)
+        self.fail_banner.append(Gtk.Image.new_from_icon_name("dialog-error-symbolic"))
+        self.fail_lbl = Gtk.Label(xalign=0)
+        self.fail_lbl.set_wrap(True)
+        self.fail_banner.append(self.fail_lbl)
+        box.append(self.fail_banner)
+
+        self.log_expander = Gtk.Expander()
+        self.log_buffer = Gtk.TextBuffer()
+        self.log_view = Gtk.TextView(buffer=self.log_buffer)
+        self.log_view.set_editable(False)
+        self.log_view.set_cursor_visible(False)
+        self.log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.log_view.add_css_class("eon-log-view")
+        self.log_view.set_margin_start(10)
+        self.log_view.set_margin_end(10)
+        self.log_view.set_margin_top(8)
+        self.log_view.set_margin_bottom(8)
+
+        log_scroll = Gtk.ScrolledWindow()
+        log_scroll.add_css_class("eon-log-scroll")
+        log_scroll.set_min_content_height(210)
+        log_scroll.set_child(self.log_view)
+        self.log_expander.set_child(log_scroll)
+        box.append(self.log_expander)
+
+        self.stack.add_named(self._wrap_page(box), "step5")
+
+    def _build_page_done(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+
+        self.done_status = Adw.StatusPage()
+        self.done_status.set_paintable(DoneBadgePaintable())
+        box.append(self.done_status)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        btn_box.set_halign(Gtk.Align.CENTER)
+
+        self.continue_live_btn = Gtk.Button()
+        self.continue_live_btn.add_css_class("eon-secondary-btn")
+        self.continue_live_btn.connect("clicked", lambda *_: self.close())
+        btn_box.append(self.continue_live_btn)
+
+        self.reboot_btn = Gtk.Button()
+        self.reboot_btn.add_css_class("eon-primary-btn")
+        self.reboot_btn.connect("clicked", self._on_reboot)
+        btn_box.append(self.reboot_btn)
+
+        box.append(btn_box)
+        self.stack.add_named(self._wrap_page(box), "done")
+
+    def _on_lang_selected(self, dropdown: Gtk.DropDown, _pspec):
+        idx = int(dropdown.get_selected())
+        if 0 <= idx < len(LANGUAGES):
+            self._apply_language_selection(idx, sync_region=True)
+
+    def _apply_language_selection(self, idx: int, sync_region: bool = True):
+        if not (0 <= idx < len(LANGUAGES)):
+            idx = 0
+        self.lang_idx = idx
+        lang_code, _loc_code, _label, default_kb, default_tz = LANGUAGES[idx]
+        self.lang = lang_code
+        self._apply_translations()
+        if sync_region:
+            kb_codes = [code for code, _ in KEYBOARD_LAYOUTS]
+            if default_kb in kb_codes:
+                self.kb_row.set_selected(kb_codes.index(default_kb))
+            if default_tz in self.timezones:
+                self.tz_row.set_selected(self.timezones.index(default_tz))
+
+    def _apply_translations(self):
+        self.set_title(self.t("window_title"))
+        for idx, name in enumerate(self.t("steps")):
+            self.step_pills[idx].set_text(f"{idx + 1}. {name}")
+
+        self.back_btn.set_label(self.t("back"))
+        self.try_live_btn.set_label(self.t("try_live"))
+        self.start_install_btn.set_label(self.t("install_start"))
+        self.welcome_title_lbl.set_text(self.t("welcome_title"))
+        self.welcome_sub_lbl.set_text(self.t("welcome_sub"))
+        self.lang_title_lbl.set_text(self.t("lang_label"))
+
+        self.region_title_lbl.set_text(self.t("region_title"))
+        self.region_sub_lbl.set_text(self.t("region_sub"))
+        self.tz_row.set_title(self.t("tz_title"))
+        self.kb_row.set_title(self.t("kb_title"))
+
+        self.disk_title_lbl.set_text(self.t("disk_title"))
+        self.disk_sub_lbl.set_text(self.t("disk_sub"))
+        self.refresh_disk_btn.set_label(self.t("refresh"))
+        self.disk_warn_lbl.set_text(self.t("disk_warn"))
+        self.no_disk_status.set_title(self.t("no_disk_title"))
+        self.no_disk_status.set_description(self.t("no_disk_desc"))
+
+        self.acct_title_lbl.set_text(self.t("acct_title"))
+        self.acct_sub_lbl.set_text(self.t("acct_sub"))
+        self.fullname_entry.set_title(self.t("fullname_label"))
+        self.username_entry.set_title(self.t("username_label"))
+        self.hostname_entry.set_title(self.t("hostname_label"))
+        self.pw_entry.set_title(self.t("password_label"))
+        self.pw_confirm_entry.set_title(self.t("confirm_pw_label"))
+
+        self.review_title_lbl.set_text(self.t("review_title"))
+        self.review_sub_lbl.set_text(self.t("review_sub"))
+        self.sum_rows["disk"].set_title(self.t("sum_disk"))
+        self.sum_rows["layout"].set_title(self.t("sum_layout"))
+        self.sum_rows["layout"].set_subtitle(self.t("sum_layout_val"))
+        self.sum_rows["user"].set_title(self.t("sum_user"))
+        self.sum_rows["host"].set_title(self.t("sum_host"))
+        self.sum_rows["lang"].set_title(self.t("sum_lang"))
+        self.sum_rows["tz"].set_title(self.t("sum_tz"))
+        self.sum_rows["kb"].set_title(self.t("sum_kb"))
+        self.wipe_switch.set_title(self.t("confirm_wipe"))
+
+        self.install_title_lbl.set_text(self.t("installing_title"))
+        self.install_sub_lbl.set_text(self.t("installing_sub"))
+        self.log_expander.set_label(self.t("details_log"))
+        self.fail_lbl.set_text(self.t("fail_sub"))
+
+        self.done_status.set_title(self.t("done_title"))
+        self.done_status.set_description(self.t("done_sub"))
+        self.reboot_btn.set_label(self.t("reboot_now"))
+        self.continue_live_btn.set_label(self.t("continue_live"))
+
+        self._validate_account()
+        self._update_nav_buttons()
+
+    def _refresh_disks(self):
+        while child := self.disk_list_box.get_first_child():
+            self.disk_list_box.remove(child)
+        self.disk_buttons.clear()
+
+        self.disks = discover_disks()
+        prev_path = self.selected_disk["path"] if self.selected_disk else None
+        self.selected_disk = None
+
+        if not self.disks:
+            self.disk_list_box.set_visible(False)
+            self.no_disk_status.set_visible(True)
+            self._update_nav_buttons()
+            return
+
+        self.disk_list_box.set_visible(True)
+        self.no_disk_status.set_visible(False)
+
+        first_btn: Gtk.CheckButton | None = None
+        for idx, d in enumerate(self.disks):
+            row = Adw.ActionRow()
+            row.set_title(f"{d['path']} — {d['model']}")
+            row.set_subtitle(f"{d['size_str']}  ·  {d['tran']}")
+
+            radio = Gtk.CheckButton()
+            if first_btn is None:
+                first_btn = radio
+            else:
+                radio.set_group(first_btn)
+
+            if prev_path == d["path"] or (prev_path is None and idx == 0):
+                radio.set_active(True)
+                self.selected_disk = d
+
+            radio.connect("toggled", self._on_disk_toggled, d)
+            row.add_prefix(radio)
+            row.set_activatable_widget(radio)
+            self.disk_list_box.append(row)
+            self.disk_buttons.append(radio)
+
+        if self.selected_disk is None and self.disks and first_btn is not None:
+            first_btn.set_active(True)
+            self.selected_disk = self.disks[0]
+
+        self._update_nav_buttons()
+
+    def _on_disk_toggled(self, btn: Gtk.CheckButton, disk: dict):
+        if btn.get_active():
+            self.selected_disk = disk
+            self._update_nav_buttons()
+
+    def _validate_account(self) -> bool:
+        username = self.username_entry.get_text().strip()
+        hostname = self.hostname_entry.get_text().strip()
+        pw = self.pw_entry.get_text()
+        pw2 = self.pw_confirm_entry.get_text()
+
+        self.acct_status_lbl.remove_css_class("eon-validation-err")
+        self.acct_status_lbl.remove_css_class("eon-validation-ok")
+
+        err = None
+        if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username) or username == "root":
+            err = self.t("err_username")
+        elif not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}", hostname):
+            err = self.t("err_hostname")
+        elif len(pw) == 0:
+            err = self.t("err_pw_empty")
+        elif pw != pw2:
+            err = self.t("err_pw_match")
+
+        if err:
+            self.acct_status_lbl.set_text(err)
+            self.acct_status_lbl.add_css_class("eon-validation-err")
+            valid = False
+        else:
+            self.acct_status_lbl.set_text(self.t("acct_ok"))
+            self.acct_status_lbl.add_css_class("eon-validation-ok")
+            valid = True
+
+        if self.current_step == 3:
+            self.next_btn.set_sensitive(valid)
+        return valid
+
+    def _populate_summary(self):
+        tz_item = self.tz_row.get_selected_item()
+        tz = tz_item.get_string() if tz_item else "UTC"
+        kb_idx = self.kb_row.get_selected()
+        kb_label = KEYBOARD_LAYOUTS[kb_idx][1] if 0 <= kb_idx < len(KEYBOARD_LAYOUTS) else KEYBOARD_LAYOUTS[0][1]
+        disk_desc = (
+            f"{self.selected_disk['path']} ({self.selected_disk['model']}, {self.selected_disk['size_str']})"
+            if self.selected_disk
+            else "-"
+        )
+        fullname = self.fullname_entry.get_text().strip() or self.username_entry.get_text().strip()
+
+        loc_idx = self.lang_idx
+        loc_label = SYSTEM_LOCALES[loc_idx][1] if 0 <= loc_idx < len(SYSTEM_LOCALES) else SYSTEM_LOCALES[0][1]
+
+        self.sum_rows["disk"].set_subtitle(disk_desc)
+        self.sum_rows["user"].set_subtitle(f"{fullname} ({self.username_entry.get_text().strip()})")
+        self.sum_rows["host"].set_subtitle(self.hostname_entry.get_text().strip())
+        self.sum_rows["lang"].set_subtitle(loc_label)
+        self.sum_rows["tz"].set_subtitle(tz)
+        self.sum_rows["kb"].set_subtitle(kb_label)
+
+    def _update_nav_buttons(self):
+        step = self.current_step
+        for idx, pill in enumerate(self.step_pills):
+            pill.remove_css_class("active")
+            pill.remove_css_class("done")
+            if idx == step:
+                pill.add_css_class("active")
+            elif idx < step:
+                pill.add_css_class("done")
+
+        self.next_btn.remove_css_class("eon-primary-btn")
+        self.next_btn.remove_css_class("eon-danger-btn")
+
+        if step == 0:
+            self.footer.set_visible(False)
+        elif step in (1, 2, 3, 4):
+            self.footer.set_visible(True)
+            self.back_btn.set_visible(True)
+            self.back_btn.set_sensitive(True)
+            if step == 4:
+                self.next_btn.set_label(self.t("install_now"))
+                self.next_btn.add_css_class("eon-danger-btn")
+                self.next_btn.set_sensitive(self.wipe_switch.get_active() and self.selected_disk is not None)
+            else:
+                self.next_btn.set_label(self.t("next"))
+                self.next_btn.add_css_class("eon-primary-btn")
+                if step == 2:
+                    self.next_btn.set_sensitive(self.selected_disk is not None)
+                elif step == 3:
+                    self.next_btn.set_sensitive(self._validate_account())
+                else:
+                    self.next_btn.set_sensitive(True)
+        elif step == 5:
+            # Show Back only if installation failed
+            self.footer.set_visible(self.fail_banner.get_visible())
+            self.back_btn.set_visible(self.fail_banner.get_visible())
+            self.back_btn.set_sensitive(True)
+            self.next_btn.set_visible(False)
+        else:
+            self.footer.set_visible(False)
+
+    def _go_to_step(self, step: int):
+        self.current_step = step
+        self.next_btn.set_visible(True)
+        if step == 2:
+            self._refresh_disks()
+        elif step == 4:
+            self.wipe_switch.set_active(False)
+            self._populate_summary()
+
+        if step <= 5:
+            self.stack.set_visible_child_name(f"step{step}")
+        else:
+            self.stack.set_visible_child_name("done")
+
+        self._update_nav_buttons()
+
+    def _on_back(self, *_args):
+        if self.installing:
+            return
+        if self.current_step == 5:
+            self.fail_banner.set_visible(False)
+            self._go_to_step(4)
+        elif self.current_step > 0:
+            self._go_to_step(self.current_step - 1)
+
+    def _on_next(self, *_args):
+        if self.current_step < 4:
+            self._go_to_step(self.current_step + 1)
+        elif self.current_step == 4:
+            self._start_installation()
+
+    def _append_log(self, line: str):
+        end_iter = self.log_buffer.get_end_iter()
+        self.log_buffer.insert(end_iter, line + "\n")
+        mark = self.log_buffer.create_mark(None, self.log_buffer.get_end_iter(), False)
+        self.log_view.scroll_to_mark(mark, 0.0, False, 0.0, 0.0)
+
+    def _start_installation(self):
+        if not self.selected_disk or self.installing:
+            return
+
+        self.installing = True
+        self.fail_banner.set_visible(False)
+        self.log_expander.set_expanded(False)
+        self.log_buffer.set_text("")
+        self.progress_bar.set_fraction(0.02)
+        self.progress_status_lbl.set_text(self.t("starting_backend"))
+        self._go_to_step(5)
+
+        tz_item = self.tz_row.get_selected_item()
+        tz = tz_item.get_string() if tz_item else "UTC"
+        loc_idx = self.lang_idx
+        loc_code = SYSTEM_LOCALES[loc_idx][0] if 0 <= loc_idx < len(SYSTEM_LOCALES) else "en_US.UTF-8"
+        kb_idx = self.kb_row.get_selected()
+        kb_code = KEYBOARD_LAYOUTS[kb_idx][0] if 0 <= kb_idx < len(KEYBOARD_LAYOUTS) else "us"
+
+        cfg = {
+            "disk": self.selected_disk["path"],
+            "fullname": self.fullname_entry.get_text().strip() or self.username_entry.get_text().strip(),
+            "username": self.username_entry.get_text().strip(),
+            "password": self.pw_entry.get_text(),
+            "hostname": self.hostname_entry.get_text().strip(),
+            "locale": loc_code,
+            "timezone": tz,
+            "keyboard": kb_code,
+            "language": self.lang,
+        }
+
+        fd = os.open(CONFIG_TMP_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+
+        thread = threading.Thread(target=self._run_backend_thread, daemon=True)
+        thread.start()
+
+    def _run_backend_thread(self):
+        rc = 1
+        try:
+            cmd = ["pkexec", BACKEND_PATH, CONFIG_TMP_PATH]
+            if os.geteuid() == 0:
+                cmd = [BACKEND_PATH, CONFIG_TMP_PATH]
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip("\n")
+                if line.startswith("PROGRESS:"):
+                    parts = line.split(":", 2)
+                    if len(parts) == 3:
+                        try:
+                            pct = max(0, min(100, int(parts[1])))
+                            msg = parts[2].strip()
+                            GLib.idle_add(self._on_progress_update, pct, msg)
+                        except ValueError:
+                            pass
+                GLib.idle_add(self._append_log, line)
+            rc = proc.wait()
+        except Exception as exc:
+            GLib.idle_add(self._append_log, f"[installer] Exception: {exc}")
+            rc = 1
+        finally:
+            try:
+                if os.path.exists(CONFIG_TMP_PATH):
+                    os.remove(CONFIG_TMP_PATH)
+            except OSError:
+                pass
+            GLib.idle_add(self._on_install_finished, rc)
+
+    def _on_progress_update(self, pct: int, msg: str):
+        self.progress_bar.set_fraction(pct / 100.0)
+        self.progress_status_lbl.set_text(f"{pct}% — {msg}")
+        return False
+
+    def _on_install_finished(self, rc: int):
+        self.installing = False
+        if rc == 0:
+            self.progress_bar.set_fraction(1.0)
+            self._go_to_step(6)
+        else:
+            self.install_title_lbl.set_text(self.t("fail_title"))
+            self.fail_banner.set_visible(True)
+            self.log_expander.set_expanded(True)
+            self._update_nav_buttons()
+        return False
+
+    def _on_reboot(self, *_args):
+        for cmd in (["loginctl", "reboot"], ["pkexec", "reboot"]):
+            try:
+                subprocess.Popen(cmd)
+                return
+            except OSError:
+                continue
+
+
+class EonInstallerApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        css_path = find_asset("/usr/share/eon-installer/style.css", "style.css")
+        if css_path:
+            provider = Gtk.CssProvider()
+            provider.load_from_path(css_path)
+            display = Gdk.Display.get_default()
+            if display is not None:
+                Gtk.StyleContext.add_provider_for_display(
+                    display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                )
+
+        win = self.get_active_window()
+        if win is None:
+            win = EonInstallerWindow(self)
+        win.present()
+
+
+def main() -> int:
+    app = EonInstallerApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,154 @@
+/* EON-DE Obsidian visual theme for GTK4 / Libadwaita applications.
+ * Accent colors are intentionally NOT hardcoded so GNOME Settings -> Appearance
+ * controls the live accent color natively across all GTK4/Libadwaita apps!
+ */
+
+:root {
+    --window-bg-color: #12161b;
+    --window-fg-color: #edf2f7;
+    --view-bg-color: #101419;
+    --view-fg-color: #edf2f7;
+    /* Match EON Frame 16px top bar (#12161b / #13171b) seamlessly */
+    --headerbar-bg-color: #12161b;
+    --headerbar-fg-color: #edf2f7;
+    --headerbar-border-color: rgba(255, 255, 255, 0.07);
+    --headerbar-backdrop-color: #13171b;
+    --sidebar-bg-color: #151b23;
+    --sidebar-fg-color: #e2e8f0;
+    --sidebar-backdrop-color: #131820;
+    --sidebar-border-color: rgba(255, 255, 255, 0.07);
+    --secondary-sidebar-bg-color: #141a22;
+    --card-bg-color: rgba(255, 255, 255, 0.05);
+    --card-fg-color: #edf2f7;
+    --dialog-bg-color: #161c24;
+    --dialog-fg-color: #edf2f7;
+    --popover-bg-color: #182029;
+    --popover-fg-color: #edf2f7;
+    --thumbnail-bg-color: #182029;
+    --shade-color: rgba(0, 0, 0, 0.42);
+}
+
+@define-color window_bg_color #12161b;
+@define-color window_fg_color #edf2f7;
+@define-color view_bg_color #101419;
+@define-color view_fg_color #edf2f7;
+@define-color headerbar_bg_color #12161b;
+@define-color headerbar_fg_color #edf2f7;
+@define-color headerbar_border_color rgba(255, 255, 255, 0.07);
+@define-color sidebar_bg_color #151b23;
+@define-color sidebar_fg_color #e2e8f0;
+@define-color card_bg_color rgba(255, 255, 255, 0.05);
+@define-color popover_bg_color #182029;
+
+/* EON Frame provides unified sharp outer borders, shadows & corner buttons */
+window.csd,
+window.csd > decoration,
+window.csd.tiled,
+window.csd.tiled > decoration,
+window.csd.maximized,
+window.csd.fullscreen {
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+}
+
+/* Remove redundant GNOME CSD window buttons on top-level windows only —
+ * EON Frame owns top-level close/minimize controls, while in-window AdwDialog
+ * sheets keep their native close button visible and clickable. */
+window.csd headerbar windowcontrols,
+window.csd headerbar windowcontrols > button {
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: transparent;
+    box-shadow: none;
+    opacity: 0;
+}
+
+sheet windowcontrols,
+sheet windowcontrols > button,
+dialog headerbar windowcontrols,
+dialog headerbar windowcontrols > button,
+window.dialog headerbar windowcontrols,
+window.dialog headerbar windowcontrols > button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
+    color: var(--headerbar-fg-color);
+    opacity: 1;
+}
+
+headerbar {
+    box-shadow: none;
+    border-top: none;
+}
+
+/* Sleek tabs & URL bar following live GNOME accent color */
+tabbar .box {
+    background-color: #12161b;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+tabbar tab:selected {
+    box-shadow: inset 0 -2px var(--accent-bg-color);
+}
+
+/* Unified EON OS button language: borderless pills (999px) & circular icon buttons
+ * (rings/borders live exclusively on dock running-app indicators). */
+button:not(.eon-wp-card):not(.eon-monitor-box):not(.eon-cat-tile):not(.eon-desktop-drive):not(.eon-drawer-tile-btn):not(.eon-launcher-btn):not(.eon-banner-tab):not(.eon-cc-media-raise):not(.eon-cc-media-ring-btn),
+menubutton > button,
+dropdown > button,
+splitbutton {
+    border-radius: 999px;
+    border: none;
+    box-shadow: none;
+}
+
+.linked > button,
+.linked > menubutton > button,
+.linked > dropdown > button {
+    border-radius: 0;
+}
+
+.linked > button:first-child,
+.linked > menubutton:first-child > button,
+.linked > dropdown:first-child > button {
+    border-top-left-radius: 999px;
+    border-bottom-left-radius: 999px;
+}
+
+.linked > button:last-child,
+.linked > menubutton:last-child > button,
+.linked > dropdown:last-child > button {
+    border-top-right-radius: 999px;
+    border-bottom-right-radius: 999px;
+}
+
+.linked > button:only-child,
+.linked > menubutton:only-child > button,
+.linked > dropdown:only-child > button {
+    border-radius: 999px;
+}
+
+entry:not(.eon-password-entry):not(.eon-drawer-search):not(.eon-phone-number-entry),
+searchentry,
+searchbar entry,
+searchbar text,
+.location-entry {
+    background-color: #101419;
+    border-radius: 999px;
+}
+
+scrollbar > range > trough > slider {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+}
+
+scrollbar > range > trough > slider:hover {
+    background-color: var(--accent-bg-color);
+}
+
+@import url("accent.css");

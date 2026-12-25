@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Install Eon OS
+Name[uk]=Встановити Eon OS
+Comment=Install Eon OS to your computer
+Comment[uk]=Встановити Eon OS на комп'ютер
+Exec=/usr/bin/eon-installer
+Icon=eon-os-logo
+Categories=System;
+Terminal=false
+StartupNotify=true
+Keywords=install;installer;eon;setup;

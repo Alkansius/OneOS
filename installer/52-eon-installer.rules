@@ -1,0 +1,7 @@
+/* Allow desktop users in the Live session to run the Eon OS installer without prompts. */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.eonos.installer.run" &&
+        (subject.isInGroup("users") || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

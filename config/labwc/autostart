@@ -1,0 +1,95 @@
+#!/bin/sh
+# OneOS minimalist session autostart (EON Frame + oneos-home ONLY — zero panels, zero docks)
+
+unset GTK_THEME
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --all >/dev/null 2>&1 || true
+fi
+
+# Apply EON OS Obsidian + Cyan dark theme & Fluent-dark icon preferences
+if command -v gsettings >/dev/null 2>&1; then
+    gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
+    cur_accent="$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null || true)"
+    if [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/accent" ] && { [ -z "$cur_accent" ] || [ "$cur_accent" = "'blue'" ]; }; then
+        gsettings set org.gnome.desktop.interface accent-color 'teal' 2>/dev/null || true
+    fi
+    cur_icons="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null || true)"
+    if [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/icon-theme" ] && { [ -z "$cur_icons" ] || [ "$cur_icons" = "''" ] || [ "$cur_icons" = "'Adwaita'" ]; }; then
+        gsettings set org.gnome.desktop.interface icon-theme 'Fluent-dark' 2>/dev/null || true
+    fi
+    gsettings set org.gnome.desktop.interface cursor-theme 'breeze_cursors' 2>/dev/null || true
+    gsettings set org.gnome.desktop.interface font-name 'Inter 10' 2>/dev/null || true
+    gsettings set org.gnome.desktop.wm.preferences button-layout ':' 2>/dev/null || true
+fi
+
+# Start GNOME Keyring (org.freedesktop.secrets) for Wi-Fi, browser & account credentials
+if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    gnome-keyring-daemon --start --components=secrets,pkcs11 >/tmp/gnome-keyring.log 2>&1 &
+fi
+
+# Warm up XDG Desktop Portal cleanly via D-Bus activation
+if command -v gdbus >/dev/null 2>&1; then
+    (sleep 0.15 && gdbus call --session \
+        -d org.freedesktop.portal.Desktop \
+        -o /org/freedesktop/portal/desktop \
+        -m org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 || true) &
+fi
+
+# Polkit authentication agent & automount helper (no tray icon)
+if [ -S /run/dbus/system_bus_socket ]; then
+    if [ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]; then
+        /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/tmp/polkit-agent.log 2>&1 &
+    fi
+    if command -v udiskie >/dev/null 2>&1; then
+        udiskie --automount --no-tray >/tmp/udiskie.log 2>&1 &
+    fi
+fi
+
+# Automatic screen blank & sleep daemon (swayidle + wlopm)
+if command -v eon-idle-apply >/dev/null 2>&1; then
+    eon-idle-apply >/tmp/eon-idle.log 2>&1 &
+elif [ -x /workspace/scripts/eon-idle-apply ]; then
+    /workspace/scripts/eon-idle-apply >/tmp/eon-idle.log 2>&1 &
+fi
+
+# Persistent Wayland clipboard manager
+if command -v wl-paste >/dev/null 2>&1 && command -v clipman >/dev/null 2>&1; then
+    wl-paste -t text --watch clipman store >/tmp/clipman.log 2>&1 &
+fi
+
+# Auto-enable 125% scaling on first login for laptops / screens <= 15.6"
+if command -v eon-auto-scale >/dev/null 2>&1; then
+    eon-auto-scale >/tmp/eon-auto-scale.log 2>&1 || true
+elif [ -x /workspace/scripts/eon-auto-scale ]; then
+    /workspace/scripts/eon-auto-scale >/tmp/eon-auto-scale.log 2>&1 || true
+fi
+
+# Restore saved monitor resolution/scale layout if configured in Settings
+if [ -x "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/displays.sh" ]; then
+    "${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/displays.sh" >/tmp/eon-displays.log 2>&1 || true
+fi
+
+launch_mod() {
+    name="$1"
+    bin=""
+    if command -v "$name" >/dev/null 2>&1; then
+        bin="$(command -v "$name")"
+    elif [ -x "/workspace/build/bin/${name}" ]; then
+        bin="/workspace/build/bin/${name}"
+    fi
+    [ -n "$bin" ] || return 0
+    (
+        while [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ]; do
+            if command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x "$name" >/dev/null 2>&1; then
+                sleep 1
+                continue
+            fi
+            "$bin" >>"/tmp/${name}.log" 2>&1
+            [ -S "${XDG_RUNTIME_DIR:-/tmp}/${WAYLAND_DISPLAY}" ] || break
+            sleep 0.4
+        done
+    ) &
+}
+
+# OneOS Home: sole desktop shell daemon (wallpaper + iPhone-style app grid + Spotlight + GSettings sync)
+launch_mod oneos-home

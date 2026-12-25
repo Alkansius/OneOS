@@ -1,0 +1,13 @@
+[package]
+name = "eon-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native EON-DE System Settings application with Switchboard-style categorized grid"
+
+[dependencies]
+gtk4.workspace = true
+libadwaita.workspace = true
+eon-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

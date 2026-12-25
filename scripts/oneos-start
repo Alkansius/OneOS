@@ -1,0 +1,69 @@
+#!/bin/sh
+# OneOS Wayland session wrapper for Alpine Linux + OpenRC + elogind + PipeWire.
+# Keeps VT1 silent during greeter -> desktop handoff.
+
+if [ "${1:-}" != "--with-dbus" ]; then
+    [ -t 1 ] && printf '\033[2J\033[H\033[?25l' 2>/dev/null || true
+    SESSION_LOG=""
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "${XDG_RUNTIME_DIR}" ]; then
+        SESSION_LOG="${XDG_RUNTIME_DIR}/oneos-session.log"
+    elif [ -n "${HOME:-}" ]; then
+        mkdir -p "${HOME}/.cache" >/dev/null 2>&1 || true
+        [ -w "${HOME}/.cache" ] && SESSION_LOG="${HOME}/.cache/oneos-session.log"
+    fi
+    if [ -n "$SESSION_LOG" ]; then
+        exec >"$SESSION_LOG" 2>&1
+    else
+        exec >/dev/null 2>&1
+    fi
+fi
+
+if [ "${1:-}" = "--with-dbus" ]; then
+    shift
+elif [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- "$0" --with-dbus "$@"
+fi
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP="OneOS:wlroots"
+export XDG_SESSION_DESKTOP="OneOS"
+export XDG_DATA_DIRS="/var/lib/flatpak/exports/share:${HOME}/.local/share/flatpak/exports/share:/usr/local/share:/usr/share"
+export MOZ_ENABLE_WAYLAND=1
+export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
+export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
+export MUSL_LOCPATH="${MUSL_LOCPATH:-/usr/share/i18n/locales/musl}"
+unset GTK_THEME
+export XCURSOR_THEME="${XCURSOR_THEME:-breeze_cursors}"
+export XCURSOR_SIZE="${XCURSOR_SIZE:-20}"
+export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us,ua}"
+export XKB_DEFAULT_MODEL="${XKB_DEFAULT_MODEL:-pc105}"
+export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-grp:win_space_toggle}"
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --all >/dev/null 2>&1 || true
+fi
+
+if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+    xdg-user-dirs-update >/dev/null 2>&1 || true
+fi
+
+if [ -x /usr/libexec/eon-pipewire-start ]; then
+    /usr/libexec/eon-pipewire-start >/dev/null 2>&1 || true
+elif command -v pipewire >/dev/null 2>&1; then
+    (pipewire >/dev/null 2>&1 &)
+    (sleep 0.3 && wireplumber >/dev/null 2>&1 &)
+    (sleep 0.4 && pipewire-pulse >/dev/null 2>&1 &)
+fi
+
+# Resident Wayland session locker daemon
+if [ -x /usr/libexec/eon-greeter ] && [ -r /usr/lib/libgtk4-layer-shell.so.0 ]; then
+    (
+        LD_PRELOAD="/usr/lib/libgtk4-layer-shell.so.0${LD_PRELOAD:+:$LD_PRELOAD}" \
+            /usr/libexec/eon-greeter --locker >/dev/null 2>&1 &
+    )
+fi
+
+FRAME_BIN="/usr/bin/eon-frame"
+[ -x "$FRAME_BIN" ] || FRAME_BIN="/usr/bin/labwc"
+
+exec "$FRAME_BIN" "$@"

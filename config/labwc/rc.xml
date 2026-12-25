@@ -1,0 +1,196 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <adaptiveSync>no</adaptiveSync>
+    <reuseOutputMode>no</reuseOutputMode>
+    <xwaylandPersistence>no</xwaylandPersistence>
+  </core>
+
+  <theme>
+    <name>EON-Dark</name>
+    <icon>Fluent-dark</icon>
+    <titlebar>
+      <layout>iconify:close</layout>
+      <showTitle>no</showTitle>
+    </titlebar>
+    <cornerRadius>0</cornerRadius>
+    <keepBorder>no</keepBorder>
+    <maximizedDecoration>titlebar</maximizedDecoration>
+    <dropShadows>no</dropShadows>
+    <dropShadowsOnTiled>no</dropShadowsOnTiled>
+    <font name="Inter" size="10" />
+    <font place="ActiveWindow" name="Inter" size="10" weight="semibold" />
+    <font place="InactiveWindow" name="Inter" size="10" />
+  </theme>
+
+  <windowSwitcher preview="yes" outlines="no">
+    <osd show="yes" style="thumbnail" />
+  </windowSwitcher>
+
+  <desktops number="1" popupTime="0" />
+
+  <regions dropIndicator="no">
+    <region name="split-left" x="0%" y="0%" width="50%" height="100%" />
+    <region name="split-right" x="50%" y="0%" width="50%" height="100%" />
+    <region name="quad-tl" x="0%" y="0%" width="50%" height="50%" />
+    <region name="quad-tr" x="50%" y="0%" width="50%" height="50%" />
+    <region name="quad-bl" x="0%" y="50%" width="50%" height="50%" />
+    <region name="quad-br" x="50%" y="50%" width="50%" height="50%" />
+  </regions>
+
+  <keyboard>
+    <default />
+    <keybind key="Super_L" onRelease="yes">
+      <action name="ToggleShowDesktop" />
+    </keybind>
+    <keybind key="Super_R" onRelease="yes">
+      <action name="ToggleShowDesktop" />
+    </keybind>
+    <keybind key="W-f">
+      <action name="Maximize" direction="both" />
+    </keybind>
+    <keybind key="W-Up">
+      <action name="Maximize" direction="both" />
+    </keybind>
+    <keybind key="W-Left">
+      <action name="SnapToRegion" region="split-left" />
+    </keybind>
+    <keybind key="W-Right">
+      <action name="SnapToRegion" region="split-right" />
+    </keybind>
+    <keybind key="W-1">
+      <action name="SnapToRegion" region="quad-tl" />
+    </keybind>
+    <keybind key="W-2">
+      <action name="SnapToRegion" region="quad-tr" />
+    </keybind>
+    <keybind key="W-3">
+      <action name="SnapToRegion" region="quad-bl" />
+    </keybind>
+    <keybind key="W-4">
+      <action name="SnapToRegion" region="quad-br" />
+    </keybind>
+    <keybind key="W-Return">
+      <action name="Execute" command="foot" />
+    </keybind>
+    <keybind key="W-e">
+      <action name="Execute" command="thunar" />
+    </keybind>
+    <keybind key="W-b">
+      <action name="Execute" command="chromium" />
+    </keybind>
+    <keybind key="W-q">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-Down">
+      <action name="Iconify" />
+    </keybind>
+    <keybind key="A-Tab">
+      <action name="NextWindow" />
+    </keybind>
+    <keybind key="A-S-Tab">
+      <action name="PreviousWindow" />
+    </keybind>
+    <keybind key="W-l">
+      <action name="Execute" command="eon-lock-screen" />
+    </keybind>
+    <keybind key="W-Escape">
+      <action name="Execute" command="eon-lock-screen" />
+    </keybind>
+    <keybind key="W-S-e">
+      <action name="Exit" />
+    </keybind>
+    <keybind key="W-S-r">
+      <action name="Reconfigure" />
+    </keybind>
+    <keybind key="XF86AudioRaiseVolume">
+      <action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+" />
+    </keybind>
+    <keybind key="XF86AudioLowerVolume">
+      <action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" />
+    </keybind>
+    <keybind key="XF86AudioMute">
+      <action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" />
+    </keybind>
+    <keybind key="XF86MonBrightnessUp">
+      <action name="Execute" command="brightnessctl set +5%" />
+    </keybind>
+    <keybind key="XF86MonBrightnessDown">
+      <action name="Execute" command="brightnessctl set 5%-" />
+    </keybind>
+    <keybind key="Print">
+      <action name="Execute" command="eon-screenshot area" />
+    </keybind>
+    <keybind key="S-Print">
+      <action name="Execute" command="eon-screenshot full" />
+    </keybind>
+    <keybind key="C-Print">
+      <action name="Execute" command="eon-screenshot annotate" />
+    </keybind>
+  </keyboard>
+
+  <resistance>
+    <screenEdgeStrength>0</screenEdgeStrength>
+    <windowEdgeStrength>0</windowEdgeStrength>
+    <unSnapThreshold>0</unSnapThreshold>
+  </resistance>
+
+  <mouse>
+    <doubleClickTime>400</doubleClickTime>
+    <context name="TitleBar">
+      <mousebind button="Left" action="Press">
+        <action name="Focus" />
+        <action name="Raise" />
+      </mousebind>
+      <mousebind button="Left" action="Drag">
+        <action name="None" />
+      </mousebind>
+      <mousebind button="Left" action="DoubleClick">
+        <action name="Maximize" direction="both" />
+      </mousebind>
+    </context>
+    <context name="Frame">
+      <mousebind button="Left" action="Drag">
+        <action name="None" />
+      </mousebind>
+    </context>
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus" />
+        <action name="Raise" />
+      </mousebind>
+      <mousebind button="A-Left" action="Drag">
+        <action name="None" />
+      </mousebind>
+      <mousebind button="A-Right" action="Drag">
+        <action name="None" />
+      </mousebind>
+    </context>
+    <context name="Close">
+      <mousebind button="Left" action="Click">
+        <action name="Close" />
+      </mousebind>
+    </context>
+    <context name="Iconify">
+      <mousebind button="Left" action="Click">
+        <action name="Iconify" />
+      </mousebind>
+    </context>
+  </mouse>
+
+  <windowRules>
+    <windowRule identifier="*" type="normal" serverDecoration="yes" fixedPosition="yes" />
+    <windowRule identifier="*" type="normal">
+      <action name="Maximize" direction="both" />
+    </windowRule>
+  </windowRules>
+
+  <libinput>
+    <device category="touchpad">
+      <naturalScroll>yes</naturalScroll>
+      <tap>yes</tap>
+    </device>
+  </libinput>
+</labwc_config>

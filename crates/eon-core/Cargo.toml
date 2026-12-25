@@ -1,0 +1,13 @@
+[package]
+name = "eon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared telemetry, Unix-socket IPC, pins, Wayland tracker, and styling helpers for EON-DE"
+
+[dependencies]
+gtk4.workspace = true
+libadwaita.workspace = true
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
+libc.workspace = true

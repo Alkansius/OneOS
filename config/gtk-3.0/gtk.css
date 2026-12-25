@@ -1,0 +1,327 @@
+/* EON-DE Obsidian + Cyan visual theme for GTK3 applications
+ * (Thunar, Mousepad, GNOME Disks, Xarchiver, etc.)
+ */
+@define-color theme_bg_color #12161b;
+@define-color theme_fg_color #edf2f7;
+@define-color theme_base_color #101419;
+@define-color theme_text_color #edf2f7;
+@define-color theme_selected_bg_color #2a7d84;
+@define-color theme_selected_fg_color #ffffff;
+@define-color theme_unfocused_bg_color #12161b;
+@define-color theme_unfocused_fg_color #a0aec0;
+@define-color theme_unfocused_base_color #101419;
+@define-color theme_unfocused_text_color #cbd5e1;
+@define-color theme_unfocused_selected_bg_color rgba(55, 199, 201, 0.24);
+@define-color theme_unfocused_selected_fg_color #edf2f7;
+@define-color borders rgba(255, 255, 255, 0.08);
+@define-color unfocused_borders rgba(255, 255, 255, 0.06);
+@define-color accent_color #37c7c9;
+@define-color eon_surface #161c24;
+@define-color eon_surface_elevated #1c242f;
+@define-color eon_cyan #37c7c9;
+@define-color eon_cyan_soft rgba(55, 199, 201, 0.18);
+
+window,
+dialog,
+.background {
+    background-color: #12161b;
+    color: #edf2f7;
+}
+
+window.csd,
+window.csd decoration,
+window.csd.tiled,
+window.csd.tiled decoration,
+window.csd.maximized,
+window.csd.fullscreen {
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+}
+
+/* Headerbars, toolbars, menubars — seamlessly blend with EON Frame #12161b bar */
+headerbar,
+.titlebar,
+menubar,
+toolbar,
+.primary-toolbar {
+    background-color: #12161b;
+    background-image: none;
+    color: #edf2f7;
+    border-color: rgba(255, 255, 255, 0.07);
+    box-shadow: none;
+}
+
+headerbar button,
+toolbar button {
+    border-radius: 999px;
+    border: none;
+    background-image: none;
+    box-shadow: none;
+    color: #dbe4ee;
+}
+
+headerbar button:hover,
+toolbar button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+headerbar button:checked,
+toolbar button:checked {
+    background-color: rgba(55, 199, 201, 0.24);
+    color: #ffffff;
+}
+
+/* Remove redundant GNOME CSD window buttons — EON Frame owns close/minimize controls */
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    color: transparent;
+    opacity: 0;
+}
+
+/* Menus, popovers, tooltips */
+menu,
+.menu,
+popover,
+popover.background {
+    background-color: #182029;
+    color: #edf2f7;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+}
+
+menu menuitem {
+    border-radius: 8px;
+    padding: 5px 10px;
+}
+
+menu menuitem:hover {
+    background-color: rgba(55, 199, 201, 0.20);
+    background-image: none;
+    color: #ffffff;
+}
+
+/* Entries, buttons, lists, views */
+entry,
+entry.search,
+searchbar entry {
+    background-color: #101419;
+    color: #edf2f7;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    box-shadow: none;
+}
+
+entry:focus {
+    border-color: #37c7c9;
+    box-shadow: 0 0 0 1px rgba(55, 199, 201, 0.35);
+}
+
+button {
+    background-image: none;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+}
+
+.linked > button {
+    border-radius: 0;
+}
+
+.linked > button:first-child {
+    border-top-left-radius: 999px;
+    border-bottom-left-radius: 999px;
+}
+
+.linked > button:last-child {
+    border-top-right-radius: 999px;
+    border-bottom-right-radius: 999px;
+}
+
+.linked > button:only-child {
+    border-radius: 999px;
+}
+
+button.suggested-action {
+    background-color: #37c7c9;
+    color: #071014;
+    border: none;
+}
+
+treeview.view,
+iconview.view,
+textview text,
+list {
+    background-color: #101419;
+    color: #edf2f7;
+}
+
+treeview.view:selected,
+iconview.view:selected,
+list row:selected {
+    background-color: rgba(55, 199, 201, 0.26);
+    background-image: none;
+    color: #ffffff;
+}
+
+notebook > header {
+    background-color: #151b23;
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+notebook > header tab {
+    background-color: transparent;
+    color: #9aa7b8;
+    border-radius: 8px 8px 0 0;
+    padding: 6px 12px;
+}
+
+notebook > header tab:checked {
+    background-color: #101419;
+    color: #edf2f7;
+    box-shadow: inset 0 -2px #37c7c9;
+}
+
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 6px;
+}
+
+scrollbar slider:hover {
+    background-color: rgba(55, 199, 201, 0.55);
+}
+
+paned > separator {
+    background-color: rgba(255, 255, 255, 0.07);
+    min-width: 1px;
+    min-height: 1px;
+}
+
+/* ---------------------------------------------------------------------------
+ * OneOS minimalist Thunar styling (Obsidian + Cyan, Fluent-dark icons)
+ * --------------------------------------------------------------------------- */
+window.thunar,
+window.thunar > box,
+window.thunar paned {
+    background-color: #12161b;
+    color: #edf2f7;
+    border: none;
+}
+
+window.thunar toolbar,
+window.thunar toolbar.horizontal,
+window.thunar .location-toolbar {
+    background-color: #12161b;
+    background-image: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 6px 10px;
+    box-shadow: none;
+}
+
+window.thunar toolbar button {
+    min-height: 30px;
+    min-width: 30px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    color: #cbd5e1;
+}
+
+window.thunar toolbar button:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+window.thunar .shortcuts-pane,
+window.thunar scrolledwindow.sidebar,
+window.thunar treeview.sidebar,
+window.thunar .sidebar {
+    background-color: #151b23;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: none;
+}
+
+window.thunar .sidebar row,
+window.thunar treeview.sidebar {
+    color: #d8e2ee;
+    padding: 4px 6px;
+}
+
+window.thunar .sidebar row:selected,
+window.thunar treeview.sidebar:selected {
+    background-color: rgba(55, 199, 201, 0.22);
+    color: #ffffff;
+    border-radius: 10px;
+}
+
+window.thunar .standard-view,
+window.thunar scrolledwindow.standard-view,
+window.thunar iconview.view,
+window.thunar treeview.view {
+    background-color: #101419;
+    border: none;
+    box-shadow: none;
+}
+
+window.thunar iconview.view:selected,
+window.thunar treeview.view:selected,
+window.thunar iconview.view:selected:focus,
+window.thunar treeview.view:selected:focus {
+    background-color: rgba(55, 199, 201, 0.24);
+    color: #ffffff;
+    border-radius: 10px;
+}
+
+window.thunar .path-bar,
+window.thunar .path-bar-box,
+window.thunar box.path-bar {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+window.thunar .path-bar-button,
+window.thunar .path-bar button {
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    padding: 4px 12px;
+    margin: 0 2px;
+    color: #dbe4ee;
+    box-shadow: none;
+}
+
+window.thunar .path-bar-button:hover,
+window.thunar .path-bar button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+window.thunar .path-bar-button:checked,
+window.thunar .path-bar button:checked,
+window.thunar .path-bar-button.active {
+    background-color: rgba(55, 199, 201, 0.24);
+    border-color: rgba(55, 199, 201, 0.45);
+    color: #ffffff;
+}
+
+window.thunar frame,
+window.thunar scrolledwindow,
+window.thunar .frame {
+    border: none;
+    box-shadow: none;
+}

@@ -1,0 +1,15 @@
+/build/
+/out/
+/labwc/
+*.iso
+*.iso.sha256
+*.squashfs
+*.tar.gz
+/target/
+/.cache/
+icons/Fluent-icon-Eon-OS/
+__pycache__/
+*.py[cod]
+*.log
+/.local/
+/.dbus/

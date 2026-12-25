@@ -1,0 +1,2408 @@
+diff --git a/data/io.bassi.Amberol.gschema.xml b/data/io.bassi.Amberol.gschema.xml
+index 9c8c08e..0453da6 100644
+--- a/data/io.bassi.Amberol.gschema.xml
++++ b/data/io.bassi.Amberol.gschema.xml
+@@ -7,10 +7,10 @@
+   </enum>
+ 	<schema id="io.bassi.Amberol" path="/io/bassi/Amberol/">
+ 	  <key name="window-width" type="i">
+-	    <default>600</default>
++	    <default>820</default>
+ 	  </key>
+ 	  <key name="window-height" type="i">
+-	    <default>300</default>
++	    <default>510</default>
+ 	  </key>
+ 	  <key name="enable-recoloring" type="b">
+ 	    <default>true</default>
+diff --git a/src/artist_art.rs b/src/artist_art.rs
+new file mode 100644
+index 0000000..d67b9bf
+--- /dev/null
++++ b/src/artist_art.rs
+@@ -0,0 +1,511 @@
++// SPDX-FileCopyrightText: 2026 EON-DE Contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// Resolves a rotating gallery of 6-8 full-bleed Artist background photos for EON Music.
++// Lookup order (100% open, zero API key required, persistent disk cache):
++//   1. Local artist/fanart/backdrop images in track or parent artist folder
++//   2. Persistent gallery cache ($XDG_CACHE_HOME/eon-music/artists/<sha256>/0.img..7.img)
++//   3. Wikipedia REST API (page/summary + page/media-list)
++//   4. Wikimedia Commons multi-photo search (concert & studio photos >= 550px wide)
++//   5. Deezer public artist search (picture_xl) + MusicBrainz/Wikidata P18
++//   6. Graceful offline fallback to the song's cached cover art
++
++use std::collections::HashSet;
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
++use std::time::{Duration, SystemTime};
++
++use log::debug;
++use sha2::{Digest, Sha256};
++
++const USER_AGENT: &str = "EON-Music/2026.2 (https://github.com/Alkansius/Eon-Shell)";
++const MISS_TTL_SECS: u64 = 12 * 3600;
++const MAX_GALLERY_PHOTOS: usize = 8;
++
++fn cache_dir() -> PathBuf {
++    let base = std::env::var("XDG_CACHE_HOME")
++        .map(PathBuf::from)
++        .unwrap_or_else(|_| {
++            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
++            PathBuf::from(home).join(".cache")
++        });
++    let dir = base.join("eon-music").join("artists");
++    let _ = fs::create_dir_all(&dir);
++    dir
++}
++
++fn primary_artist(raw: &str) -> String {
++    let mut s = raw.trim().to_string();
++    for sep in [
++        " feat. ", " Feat. ", " FEAT. ", " ft. ", " Ft. ", " FT. ", " featuring ", " x ", " × ",
++        ";", "/",
++    ] {
++        if let Some((head, _)) = s.split_once(sep) {
++            s = head.trim().to_string();
++        }
++    }
++    if let Some((head, _)) = s.split_once(',') {
++        let h = head.trim();
++        if h.len() >= 2 {
++            s = h.to_string();
++        }
++    }
++    s
++}
++
++fn artist_hash(artist: &str) -> String {
++    let mut h = Sha256::new();
++    h.update(artist.to_ascii_lowercase().as_bytes());
++    format!("{:x}", h.finalize())
++}
++
++fn percent_encode(input: &str) -> String {
++    let mut out = String::with_capacity(input.len() * 2);
++    for b in input.bytes() {
++        match b {
++            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
++                out.push(b as char);
++            }
++            _ => out.push_str(&format!("%{:02X}", b)),
++        }
++    }
++    out
++}
++
++fn curl_json(url: &str, saw_online: &mut bool) -> Option<serde_json::Value> {
++    let out = Command::new("curl")
++        .args([
++            "-fsSL",
++            "--max-time",
++            "6",
++            "-A",
++            USER_AGENT,
++            "-H",
++            "Accept: application/json",
++            url,
++        ])
++        .stdin(Stdio::null())
++        .stderr(Stdio::null())
++        .output()
++        .ok()?;
++    if !out.status.success() || out.stdout.is_empty() {
++        return None;
++    }
++    *saw_online = true;
++    serde_json::from_slice(&out.stdout).ok()
++}
++
++fn curl_download(url: &str, dest: &Path) -> bool {
++    let tmp = dest.with_extension("tmp");
++    let ok = Command::new("curl")
++        .args([
++            "-fsSL",
++            "--max-time",
++            "10",
++            "-A",
++            USER_AGENT,
++            "-o",
++            &tmp.to_string_lossy(),
++            url,
++        ])
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .status()
++        .map(|s| s.success())
++        .unwrap_or(false);
++
++    if ok {
++        if let Ok(meta) = fs::metadata(&tmp) {
++            if meta.len() >= 4096 && fs::rename(&tmp, dest).is_ok() {
++                return true;
++            }
++        }
++    }
++    let _ = fs::remove_file(&tmp);
++    false
++}
++
++fn is_good_photo_url(url: &str) -> bool {
++    let lower = url.to_ascii_lowercase();
++    if !lower.starts_with("http") {
++        return false;
++    }
++    for bad in [
++        ".svg",
++        ".gif",
++        ".ogg",
++        ".ogv",
++        ".webm",
++        ".pdf",
++        "disambig",
++        "flag_of_",
++        "commons-logo",
++        "wiki-logo",
++        "ambox",
++        "question_book",
++        "symbol_",
++        "map_of_",
++        "signature",
++        "autograph",
++        "logo",
++        "wordmark",
++    ] {
++        if lower.contains(bad) {
++            return false;
++        }
++    }
++    true
++}
++
++fn find_local_artist_photos(song_path: Option<&Path>) -> Vec<PathBuf> {
++    let mut found = Vec::new();
++    let Some(song_dir) = song_path.and_then(|p| p.parent()) else {
++        return found;
++    };
++    let prefixes = ["artist", "fanart", "backdrop", "band", "photo"];
++    let exts = ["jpg", "jpeg", "png", "webp"];
++    for dir in [Some(song_dir), song_dir.parent()] {
++        let Some(d) = dir else { continue };
++        let Ok(rd) = fs::read_dir(d) else { continue };
++        let mut names: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
++        names.sort();
++        for p in names {
++            if !p.is_file() {
++                continue;
++            }
++            let stem = p
++                .file_stem()
++                .map(|s| s.to_string_lossy().to_ascii_lowercase())
++                .unwrap_or_default();
++            let ext = p
++                .extension()
++                .map(|s| s.to_string_lossy().to_ascii_lowercase())
++                .unwrap_or_default();
++            if exts.contains(&ext.as_str()) && prefixes.iter().any(|pre| stem.starts_with(pre)) {
++                found.push(p);
++                if found.len() >= MAX_GALLERY_PHOTOS {
++                    return found;
++                }
++            }
++        }
++    }
++    found
++}
++
++fn fetch_from_wikipedia(artist: &str, saw_online: &mut bool) -> Vec<String> {
++    let mut urls = Vec::new();
++    let title = percent_encode(&artist.replace(' ', "_"));
++    for lang in ["en", "uk"] {
++        let summary_url = format!(
++            "https://{}.wikipedia.org/api/rest_v1/page/summary/{}",
++            lang, title
++        );
++        if let Some(json) = curl_json(&summary_url, saw_online) {
++            if let Some(t) = json
++                .get("thumbnail")
++                .and_then(|o| o.get("source"))
++                .and_then(|v| v.as_str())
++            {
++                if is_good_photo_url(t) {
++                    if let Some(pos) = t.rfind('/') {
++                        let (prefix, fname) = t.split_at(pos + 1);
++                        if let Some(px_pos) = fname.find("px-") {
++                            urls.push(format!("{}1280px-{}", prefix, &fname[px_pos + 3..]));
++                        }
++                    } else {
++                        urls.push(t.to_string());
++                    }
++                }
++            }
++            if let Some(src) = json
++                .get("originalimage")
++                .and_then(|o| o.get("source"))
++                .and_then(|v| v.as_str())
++            {
++                if is_good_photo_url(src) {
++                    urls.push(src.to_string());
++                }
++            }
++        }
++
++        // Also pull gallery images embedded on the Wikipedia artist page
++        let media_url = format!(
++            "https://{}.wikipedia.org/api/rest_v1/page/media-list/{}",
++            lang, title
++        );
++        if let Some(mjson) = curl_json(&media_url, saw_online) {
++            if let Some(items) = mjson.get("items").and_then(|v| v.as_array()) {
++                for item in items {
++                    if item.get("type").and_then(|v| v.as_str()) != Some("image") {
++                        continue;
++                    }
++                    if let Some(srcset) = item.get("srcset").and_then(|v| v.as_array()) {
++                        // Pick highest-res thumbnail in srcset
++                        if let Some(best) = srcset.last().and_then(|e| e.get("src")).and_then(|v| v.as_str()) {
++                            let full = if best.starts_with("//") {
++                                format!("https:{}", best)
++                            } else {
++                                best.to_string()
++                            };
++                            if is_good_photo_url(&full) {
++                                urls.push(full);
++                            }
++                        }
++                    }
++                    if urls.len() >= MAX_GALLERY_PHOTOS {
++                        break;
++                    }
++                }
++            }
++        }
++
++        if !urls.is_empty() {
++            break;
++        }
++    }
++    urls
++}
++
++fn fetch_from_wikimedia_commons(artist: &str, saw_online: &mut bool) -> Vec<String> {
++    let mut urls = Vec::new();
++    let q = percent_encode(&format!("\"{}\"", artist));
++    let url = format!(
++        "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch={}&gsrlimit=14&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json",
++        q
++    );
++    let Some(json) = curl_json(&url, saw_online) else {
++        return urls;
++    };
++    let Some(pages) = json
++        .get("query")
++        .and_then(|q| q.get("pages"))
++        .and_then(|p| p.as_object())
++    else {
++        return urls;
++    };
++
++    for page in pages.values() {
++        let Some(info) = page
++            .get("imageinfo")
++            .and_then(|v| v.as_array())
++            .and_then(|a| a.first())
++        else {
++            continue;
++        };
++        let mime = info.get("mime").and_then(|v| v.as_str()).unwrap_or("");
++        if !matches!(mime, "image/jpeg" | "image/png" | "image/webp") {
++            continue;
++        }
++        let width = info.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
++        let height = info.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
++        if width < 550 || height < 350 {
++            continue;
++        }
++        let chosen = info
++            .get("thumburl")
++            .and_then(|v| v.as_str())
++            .or_else(|| info.get("url").and_then(|v| v.as_str()))
++            .unwrap_or("");
++        if is_good_photo_url(chosen) {
++            urls.push(chosen.to_string());
++        }
++    }
++    urls
++}
++
++fn fetch_from_deezer(artist: &str, saw_online: &mut bool) -> Option<String> {
++    let q = percent_encode(artist);
++    let url = format!("https://api.deezer.com/search/artist?q={}&limit=1", q);
++    let json = curl_json(&url, saw_online)?;
++    let first = json.get("data")?.as_array()?.first()?;
++    for field in ["picture_xl", "picture_big", "picture_medium"] {
++        if let Some(pic) = first.get(field).and_then(|v| v.as_str()) {
++            if !pic.is_empty() && !pic.contains("/images/artist//") {
++                return Some(pic.to_string());
++            }
++        }
++    }
++    None
++}
++
++fn fetch_from_musicbrainz_wikidata(artist: &str, saw_online: &mut bool) -> Option<String> {
++    let q = percent_encode(&format!("artist:\"{}\"", artist));
++    let search_url = format!(
++        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=2",
++        q
++    );
++    let data = curl_json(&search_url, saw_online)?;
++    let mbid = data.get("artists")?.as_array()?.first()?.get("id")?.as_str()?;
++
++    let rel_url = format!(
++        "https://musicbrainz.org/ws/2/artist/{}?inc=url-rels&fmt=json",
++        mbid
++    );
++    let detail = curl_json(&rel_url, saw_online)?;
++    let rels = detail.get("relations")?.as_array()?;
++
++    let mut wikidata_id: Option<String> = None;
++    for rel in rels {
++        let rtype = rel.get("type").and_then(|v| v.as_str()).unwrap_or("");
++        let res = rel
++            .get("url")
++            .and_then(|u| u.get("resource"))
++            .and_then(|v| v.as_str())
++            .unwrap_or("");
++        if rtype == "image" && is_good_photo_url(res) {
++            return Some(res.to_string());
++        }
++        if rtype == "wikidata" {
++            if let Some(qid) = res.rsplit('/').next() {
++                if qid.starts_with('Q') {
++                    wikidata_id = Some(qid.to_string());
++                }
++            }
++        }
++    }
++
++    let qid = wikidata_id?;
++    let wd_url = format!(
++        "https://www.wikidata.org/wiki/Special:EntityData/{}.json",
++        qid
++    );
++    let wd = curl_json(&wd_url, saw_online)?;
++    let file_name = wd
++        .get("entities")?
++        .get(&qid)?
++        .get("claims")?
++        .get("P18")?
++        .as_array()?
++        .first()?
++        .get("mainsnak")?
++        .get("datavalue")?
++        .get("value")?
++        .as_str()?;
++
++    let encoded = percent_encode(&file_name.replace(' ', "_"));
++    Some(format!(
++        "https://commons.wikimedia.org/wiki/Special:FilePath/{}?width=1280",
++        encoded
++    ))
++}
++
++/// Streams up to 8 high-resolution artist photos to `on_photo(path, is_artist_photo)`.
++/// Runs on a background worker thread; photo #1 arrives first for instant display while
++/// photos #2..#8 populate the live Ken Burns gallery.
++pub fn resolve_artist_gallery<F>(
++    artist_raw: &str,
++    song_path: Option<&Path>,
++    cover_fallback: Option<&Path>,
++    mut on_photo: F,
++) where
++    F: FnMut(PathBuf, bool),
++{
++    // 1. Local artist images in track / artist folder
++    let local = find_local_artist_photos(song_path);
++    if !local.is_empty() {
++        for p in local {
++            on_photo(p, true);
++        }
++        return;
++    }
++
++    let artist = primary_artist(artist_raw);
++    let lower = artist.to_ascii_lowercase();
++    let usable_artist = !artist.is_empty()
++        && !matches!(
++            lower.as_str(),
++            "unknown artist" | "various artists" | "unknown" | "невідомий виконавець"
++        );
++
++    if usable_artist {
++        let base_dir = cache_dir();
++        let hash = artist_hash(&artist);
++        let gallery_dir = base_dir.join(&hash);
++        let _ = fs::create_dir_all(&gallery_dir);
++
++        // Migrate legacy single-file cache if present
++        let legacy = base_dir.join(format!("{}.img", hash));
++        let slot0 = gallery_dir.join("0.img");
++        if legacy.is_file() && !slot0.is_file() {
++            let _ = fs::rename(&legacy, &slot0);
++        }
++
++        // Emit any already-cached gallery photos immediately (zero latency, works offline!)
++        let mut cached_count = 0usize;
++        for i in 0..MAX_GALLERY_PHOTOS {
++            let p = gallery_dir.join(format!("{}.img", i));
++            if p.is_file() {
++                on_photo(p, true);
++                cached_count += 1;
++            }
++        }
++
++        // If we already have >= 6 cached photos, gallery is complete!
++        if cached_count >= 6 {
++            return;
++        }
++
++        let done_marker = gallery_dir.join(".fetched");
++        let recently_fetched = fs::metadata(&done_marker)
++            .and_then(|m| m.modified())
++            .ok()
++            .and_then(|t| SystemTime::now().duration_since(t).ok())
++            .map(|age| age < Duration::from_secs(MISS_TTL_SECS))
++            .unwrap_or(false);
++
++        if !recently_fetched {
++            debug!("Fetching 6-8 artist gallery photos for '{}'", artist);
++            let mut saw_online = false;
++            let mut seen_urls: HashSet<String> = HashSet::new();
++            let mut candidates: Vec<String> = Vec::new();
++            let push_unique = |u: String, seen: &mut HashSet<String>, out: &mut Vec<String>| {
++                if seen.insert(u.clone()) {
++                    out.push(u);
++                }
++            };
++
++            for u in fetch_from_wikipedia(&artist, &mut saw_online) {
++                push_unique(u, &mut seen_urls, &mut candidates);
++            }
++            for u in fetch_from_wikimedia_commons(&artist, &mut saw_online) {
++                push_unique(u, &mut seen_urls, &mut candidates);
++            }
++            if let Some(u) = fetch_from_deezer(&artist, &mut saw_online) {
++                push_unique(u, &mut seen_urls, &mut candidates);
++            }
++            if candidates.len() < 4 {
++                if let Some(u) = fetch_from_musicbrainz_wikidata(&artist, &mut saw_online) {
++                    push_unique(u, &mut seen_urls, &mut candidates);
++                }
++            }
++
++            let mut slot = cached_count;
++            for img_url in candidates {
++                if slot >= MAX_GALLERY_PHOTOS {
++                    break;
++                }
++                let dest = gallery_dir.join(format!("{}.img", slot));
++                if curl_download(&img_url, &dest) {
++                    on_photo(dest, true);
++                    slot += 1;
++                }
++            }
++
++            if saw_online {
++                let _ = fs::write(&done_marker, b"ok");
++            }
++            if slot > 0 {
++                return;
++            }
++        } else if cached_count > 0 {
++            return;
++        }
++    }
++
++    // 6. Graceful offline fallback: subtle blurred album cover
++    if let Some(p) = cover_fallback.filter(|p| p.is_file()) {
++        on_photo(p.to_path_buf(), false);
++    }
++}
+diff --git a/src/artist_backdrop.rs b/src/artist_backdrop.rs
+new file mode 100644
+index 0000000..57455ef
+--- /dev/null
++++ b/src/artist_backdrop.rs
+@@ -0,0 +1,384 @@
++// SPDX-FileCopyrightText: 2026 EON-DE Contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// GPU-accelerated full-bleed Artist Backdrop with:
++//   - Rotating gallery of up to 8 artist photos (14s per slide)
++//   - Silky 1.5s cubic crossfade between photos (zero black dip)
++//   - Living Ken Burns motion while playing (slow zoom-in on even slides,
++//     slow zoom-out on odd slides + subtle pan); pauses cleanly when paused.
++
++use std::cell::{Cell, RefCell};
++use std::path::{Path, PathBuf};
++
++use gtk::{gdk, gio, glib, graphene, gsk, prelude::*, subclass::prelude::*};
++
++const SLIDE_DURATION_SECS: f64 = 14.0;
++const CROSSFADE_SECS: f64 = 1.5;
++const ZOOM_MIN: f64 = 1.00;
++const ZOOM_MAX: f64 = 1.11;
++
++#[derive(Clone)]
++struct SlideTex {
++    path: PathBuf,
++    tex: gdk::Texture,
++}
++
++fn ease_in_out_cubic(t: f64) -> f64 {
++    let x = t.clamp(0.0, 1.0);
++    if x < 0.5 {
++        4.0 * x * x * x
++    } else {
++        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
++    }
++}
++
++fn draw_cover_ken_burns(
++    snapshot: &gtk::Snapshot,
++    tex: &gdk::Texture,
++    w: f64,
++    h: f64,
++    slide_elapsed: f64,
++    slide_seed: usize,
++    opacity: f64,
++) {
++    if opacity <= 0.002 || w <= 1.0 || h <= 1.0 {
++        return;
++    }
++
++    let progress = (slide_elapsed / SLIDE_DURATION_SECS).clamp(0.0, 1.0);
++    // Smooth sine-eased breathing progression
++    let smooth_p = 0.5 - 0.5 * (std::f64::consts::PI * progress).cos();
++
++    // Alternate gentle slow zoom-in (even) and slow zoom-out (odd)
++    let zoom_in = slide_seed % 2 == 0;
++    let scale = if zoom_in {
++        ZOOM_MIN + (ZOOM_MAX - ZOOM_MIN) * smooth_p
++    } else {
++        ZOOM_MAX - (ZOOM_MAX - ZOOM_MIN) * smooth_p
++    };
++
++    // Subtle cinematic drift (kept well inside zoomed margin so edges never reveal)
++    let pan_dir_x = if (slide_seed / 2) % 2 == 0 {
++        1.0
++    } else {
++        -1.0
++    };
++    let pan_dir_y = if slide_seed % 3 == 0 { -1.0 } else { 1.0 };
++    let max_pan_x = (scale - 1.0) * w * 0.28;
++    let max_pan_y = (scale - 1.0) * h * 0.22;
++    let dx = (smooth_p - 0.5) * 2.0 * max_pan_x * pan_dir_x;
++    let dy = (smooth_p - 0.5) * 2.0 * max_pan_y * pan_dir_y;
++
++    // ContentFit::Cover base dimensions
++    let tw = tex.width() as f64;
++    let th = tex.height() as f64;
++    if tw <= 0.0 || th <= 0.0 {
++        return;
++    }
++    let cover_scale = (w / tw).max(h / th) * scale;
++    let draw_w = tw * cover_scale;
++    let draw_h = th * cover_scale;
++    let x = (w - draw_w) * 0.5 + dx;
++    let y = (h - draw_h) * 0.5 + dy;
++
++    snapshot.save();
++    if opacity < 0.999 {
++        snapshot.push_opacity(opacity);
++    }
++    snapshot.append_scaled_texture(
++        tex,
++        gsk::ScalingFilter::Trilinear,
++        &graphene::Rect::new(x as f32, y as f32, draw_w as f32, draw_h as f32),
++    );
++    if opacity < 0.999 {
++        snapshot.pop();
++    }
++    snapshot.restore();
++}
++
++mod imp {
++    use super::*;
++
++    #[derive(Default)]
++    pub struct ArtistBackdrop {
++        pub(super) gallery: RefCell<Vec<SlideTex>>,
++        pub curr_idx: Cell<usize>,
++        pub curr_seed: Cell<usize>,
++        pub curr_elapsed: Cell<f64>,
++        pub prev_tex: RefCell<Option<(gdk::Texture, f64, usize)>>,
++        pub crossfade_t: Cell<f64>,
++        pub overall_opacity: Cell<f64>,
++        pub playing: Cell<bool>,
++        pub last_frame_us: Cell<Option<i64>>,
++        pub tick_id: RefCell<Option<gtk::TickCallbackId>>,
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for ArtistBackdrop {
++        const NAME: &'static str = "AmberolArtistBackdrop";
++        type Type = super::ArtistBackdrop;
++        type ParentType = gtk::Widget;
++
++        fn class_init(klass: &mut Self::Class) {
++            klass.set_css_name("artistbackdrop");
++        }
++    }
++
++    impl ObjectImpl for ArtistBackdrop {
++        fn constructed(&self) {
++            self.parent_constructed();
++            self.obj().set_overflow(gtk::Overflow::Hidden);
++            self.obj().set_can_target(false);
++            self.crossfade_t.set(1.0);
++        }
++
++        fn dispose(&self) {
++            if let Some(id) = self.tick_id.borrow_mut().take() {
++                id.remove();
++            }
++        }
++    }
++
++    impl WidgetImpl for ArtistBackdrop {
++        fn snapshot(&self, snapshot: &gtk::Snapshot) {
++            let widget = self.obj();
++            let w = widget.width() as f64;
++            let h = widget.height() as f64;
++            if w <= 1.0 || h <= 1.0 {
++                return;
++            }
++
++            let overall = self.overall_opacity.get();
++            if overall <= 0.002 {
++                return;
++            }
++
++            let gallery = self.gallery.borrow();
++            let curr = gallery.get(self.curr_idx.get()).map(|s| s.tex.clone());
++            drop(gallery);
++
++            let cf = ease_in_out_cubic(self.crossfade_t.get());
++
++            snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
++
++            if let Some((ref prev_tex, prev_elapsed, prev_seed)) = *self.prev_tex.borrow() {
++                let prev_alpha = overall * (1.0 - cf);
++                draw_cover_ken_burns(snapshot, prev_tex, w, h, prev_elapsed, prev_seed, prev_alpha);
++            }
++
++            if let Some(ref curr_tex) = curr {
++                let curr_alpha = overall * cf;
++                draw_cover_ken_burns(
++                    snapshot,
++                    curr_tex,
++                    w,
++                    h,
++                    self.curr_elapsed.get(),
++                    self.curr_seed.get(),
++                    curr_alpha,
++                );
++            }
++
++            snapshot.pop();
++        }
++    }
++}
++
++glib::wrapper! {
++    pub struct ArtistBackdrop(ObjectSubclass<imp::ArtistBackdrop>)
++        @extends gtk::Widget,
++        @implements gio::ActionGroup, gio::ActionMap, gtk::Accessible,
++                    gtk::Buildable, gtk::ConstraintTarget;
++}
++
++impl Default for ArtistBackdrop {
++    fn default() -> Self {
++        glib::Object::new()
++    }
++}
++
++impl ArtistBackdrop {
++    pub fn set_playing(&self, playing: bool) {
++        let imp = self.imp();
++        if imp.playing.replace(playing) != playing {
++            imp.last_frame_us.set(None);
++            if playing {
++                self.ensure_tick();
++            } else {
++                self.maybe_stop_tick();
++            }
++        }
++    }
++
++    pub fn set_first_photo(&self, path: &Path, is_artist_photo: bool) {
++        let imp = self.imp();
++
++        // Already showing this exact first photo -> keep smoothly without flicker
++        if let Some(first) = imp.gallery.borrow().first() {
++            if first.path == path {
++                self.apply_blur_class(is_artist_photo);
++                return;
++            }
++        }
++
++        let Ok(tex) = gdk::Texture::from_filename(path) else {
++            return;
++        };
++
++        // Snapshot current slide as outgoing crossfade source
++        let prev = {
++            let g = imp.gallery.borrow();
++            g.get(imp.curr_idx.get()).map(|s| {
++                (
++                    s.tex.clone(),
++                    imp.curr_elapsed.get(),
++                    imp.curr_seed.get(),
++                )
++            })
++        };
++        *imp.prev_tex.borrow_mut() = prev;
++
++        {
++            let mut g = imp.gallery.borrow_mut();
++            g.clear();
++            g.push(SlideTex {
++                path: path.to_path_buf(),
++                tex,
++            });
++        }
++        imp.curr_idx.set(0);
++        imp.curr_seed.set(imp.curr_seed.get().wrapping_add(1));
++        imp.curr_elapsed.set(0.0);
++        imp.crossfade_t.set(0.0);
++        imp.overall_opacity.set(1.0);
++        imp.last_frame_us.set(None);
++
++        self.apply_blur_class(is_artist_photo);
++        self.ensure_tick();
++        self.queue_draw();
++    }
++
++    pub fn push_gallery_photo(&self, path: &Path) {
++        let imp = self.imp();
++        {
++            let g = imp.gallery.borrow();
++            if g.len() >= 8 || g.iter().any(|s| s.path == path) {
++                return;
++            }
++        }
++        let Ok(tex) = gdk::Texture::from_filename(path) else {
++            return;
++        };
++        imp.gallery.borrow_mut().push(SlideTex {
++            path: path.to_path_buf(),
++            tex,
++        });
++        if imp.playing.get() {
++            self.ensure_tick();
++        }
++    }
++
++    pub fn clear(&self) {
++        let imp = self.imp();
++        imp.gallery.borrow_mut().clear();
++        *imp.prev_tex.borrow_mut() = None;
++        imp.curr_idx.set(0);
++        imp.curr_elapsed.set(0.0);
++        imp.crossfade_t.set(1.0);
++        imp.overall_opacity.set(0.0);
++        self.remove_css_class("is-fallback-blur");
++        self.maybe_stop_tick();
++        self.queue_draw();
++    }
++
++    fn apply_blur_class(&self, is_artist_photo: bool) {
++        if is_artist_photo {
++            self.remove_css_class("is-fallback-blur");
++        } else {
++            self.add_css_class("is-fallback-blur");
++        }
++    }
++
++    fn needs_tick(&self) -> bool {
++        let imp = self.imp();
++        let has_photos = !imp.gallery.borrow().is_empty();
++        let in_crossfade = imp.crossfade_t.get() < 1.0;
++        in_crossfade || (has_photos && imp.playing.get())
++    }
++
++    fn maybe_stop_tick(&self) {
++        if !self.needs_tick() {
++            if let Some(id) = self.imp().tick_id.borrow_mut().take() {
++                id.remove();
++            }
++            self.imp().last_frame_us.set(None);
++        }
++    }
++
++    fn ensure_tick(&self) {
++        if !self.needs_tick() || self.imp().tick_id.borrow().is_some() {
++            return;
++        }
++        let id = self.add_tick_callback(|widget, clock| {
++            let imp = widget.imp();
++            let now = clock.frame_time();
++            let dt = match imp.last_frame_us.replace(Some(now)) {
++                Some(prev) => ((now - prev) as f64 / 1_000_000.0).clamp(0.0, 0.1),
++                None => 0.016,
++            };
++
++            // Advance active crossfade
++            let cf = imp.crossfade_t.get();
++            if cf < 1.0 {
++                let next_cf = (cf + dt / CROSSFADE_SECS).min(1.0);
++                imp.crossfade_t.set(next_cf);
++                if next_cf >= 1.0 {
++                    *imp.prev_tex.borrow_mut() = None;
++                } else if let Some((_, ref mut prev_el, _)) = *imp.prev_tex.borrow_mut() {
++                    if imp.playing.get() {
++                        *prev_el += dt;
++                    }
++                }
++            }
++
++            // Advance Ken Burns motion & 14-second gallery rotation while playing
++            if imp.playing.get() {
++                let len = imp.gallery.borrow().len();
++                if len > 0 {
++                    let next_el = imp.curr_elapsed.get() + dt;
++                    if next_el >= SLIDE_DURATION_SECS {
++                        if len > 1 {
++                            let old_idx = imp.curr_idx.get();
++                            let new_idx = (old_idx + 1) % len;
++                            let prev = imp.gallery.borrow().get(old_idx).map(|s| {
++                                (s.tex.clone(), next_el, imp.curr_seed.get())
++                            });
++                            *imp.prev_tex.borrow_mut() = prev;
++                            imp.curr_idx.set(new_idx);
++                            imp.curr_seed.set(imp.curr_seed.get().wrapping_add(1));
++                            imp.curr_elapsed.set(0.0);
++                            imp.crossfade_t.set(0.0);
++                        } else {
++                            // Single photo: smoothly reverse zoom direction (zoom-in <-> zoom-out)
++                            imp.curr_seed.set(imp.curr_seed.get().wrapping_add(1));
++                            imp.curr_elapsed.set(0.0);
++                        }
++                    } else {
++                        imp.curr_elapsed.set(next_el);
++                    }
++                }
++            }
++
++            widget.queue_draw();
++
++            if widget.needs_tick() {
++                glib::ControlFlow::Continue
++            } else {
++                imp.tick_id.borrow_mut().take();
++                imp.last_frame_us.set(None);
++                glib::ControlFlow::Break
++            }
++        });
++        *self.imp().tick_id.borrow_mut() = Some(id);
++    }
++}
+diff --git a/src/audio/mpris_controller.rs b/src/audio/mpris_controller.rs
+index 8eee44b..b6139ee 100644
+--- a/src/audio/mpris_controller.rs
++++ b/src/audio/mpris_controller.rs
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ use std::{
+-    cell::{OnceCell, RefCell},
++    cell::{Cell, OnceCell, RefCell},
+     rc::Rc,
+ };
+ 
+@@ -20,13 +20,39 @@ use crate::{
+ #[derive(Debug)]
+ pub struct MprisController {
+     mpris: Rc<OnceCell<Player>>,
+-    song: RefCell<Option<Song>>,
++    song: Rc<RefCell<Option<Song>>>,
++    pending_status: Rc<Cell<PlaybackStatus>>,
++}
++
++fn build_mpris_metadata(song: &Song) -> Metadata {
++    let mut metadata = Metadata::new();
++    metadata.set_artist(Some(vec![song.artist()]));
++    metadata.set_title(Some(song.title()));
++    metadata.set_album(Some(song.album()));
++
++    let length = Time::from_secs(song.duration() as i64);
++    metadata.set_length(Some(length));
++
++    if let Some(cache) = song.cover_cache() {
++        let file = gio::File::for_path(cache);
++        match file.query_info(
++            "standard::type",
++            gio::FileQueryInfoFlags::NONE,
++            gio::Cancellable::NONE,
++        ) {
++            Ok(info) if info.file_type() == gio::FileType::Regular => {
++                metadata.set_art_url(Some(file.uri()));
++            }
++            _ => metadata.set_art_url(None::<String>),
++        }
++    }
++    metadata
+ }
+ 
+ impl MprisController {
+     pub fn new(sender: Sender<PlaybackAction>) -> Self {
+         let builder = Player::builder(APPLICATION_ID)
+-            .identity("Amberol")
++            .identity("EON Music")
+             .desktop_entry(APPLICATION_ID)
+             .can_raise(true)
+             .can_play(false)
+@@ -37,10 +63,16 @@ impl MprisController {
+             .can_set_fullscreen(false);
+ 
+         let mpris = Rc::new(OnceCell::new());
++        let song = Rc::new(RefCell::new(None::<Song>));
++        let pending_status = Rc::new(Cell::new(PlaybackStatus::Stopped));
+ 
+         glib::spawn_future_local(clone!(
+             #[weak]
+             mpris,
++            #[weak]
++            song,
++            #[weak]
++            pending_status,
+             #[strong]
+             sender,
+             async move {
+@@ -49,6 +81,17 @@ impl MprisController {
+                     Ok(player) => {
+                         setup_signals(sender, &player);
+                         let mpris_task = player.run();
++                        // Sync any track/playback state that arrived while MPRIS was starting up
++                        let initial_song = song.borrow().clone();
++                        if let Some(s) = initial_song {
++                            let _ = player.set_can_play(true).await;
++                            let _ = player.set_metadata(build_mpris_metadata(&s)).await;
++                        }
++                        let st = pending_status.get();
++                        if st != PlaybackStatus::Stopped {
++                            let _ = player.set_can_play(true).await;
++                            let _ = player.set_playback_status(st).await;
++                        }
+                         let _ = mpris.set(player);
+                         mpris_task.await;
+                     }
+@@ -58,40 +101,17 @@ impl MprisController {
+ 
+         Self {
+             mpris,
+-            song: RefCell::new(None),
++            song,
++            pending_status,
+         }
+     }
+ 
+     fn update_metadata(&self) {
+-        let mut metadata = Metadata::new();
+-
+-        if let Some(song) = self.song.take() {
+-            metadata.set_artist(Some(vec![song.artist()]));
+-            metadata.set_title(Some(song.title()));
+-            metadata.set_album(Some(song.album()));
+-
+-            let length = Time::from_secs(song.duration() as i64);
+-            metadata.set_length(Some(length));
+-
+-            // MPRIS should really support passing a bytes buffer for
+-            // the cover art, instead of requiring this ridiculous
+-            // charade
+-            if let Some(cache) = song.cover_cache() {
+-                let file = gio::File::for_path(cache);
+-                match file.query_info(
+-                    "standard::type",
+-                    gio::FileQueryInfoFlags::NONE,
+-                    gio::Cancellable::NONE,
+-                ) {
+-                    Ok(info) if info.file_type() == gio::FileType::Regular => {
+-                        metadata.set_art_url(Some(file.uri()));
+-                    }
+-                    _ => metadata.set_art_url(None::<String>),
+-                }
+-            }
+-
+-            self.song.replace(Some(song));
+-        }
++        let metadata = if let Some(song) = self.song.borrow().as_ref() {
++            build_mpris_metadata(song)
++        } else {
++            Metadata::new()
++        };
+ 
+         glib::spawn_future_local(clone!(
+             #[weak(rename_to = mpris)]
+@@ -114,6 +134,7 @@ impl Controller for MprisController {
+             PlaybackState::Paused => PlaybackStatus::Paused,
+             _ => PlaybackStatus::Stopped,
+         };
++        self.pending_status.set(status);
+ 
+         glib::spawn_future_local(clone!(
+             #[weak(rename_to = mpris)]
+diff --git a/src/cover_picture.rs b/src/cover_picture.rs
+index 197942a..29cd272 100644
+--- a/src/cover_picture.rs
++++ b/src/cover_picture.rs
+@@ -31,7 +31,7 @@ mod imp {
+ 
+     use super::*;
+ 
+-    const LARGE_SIZE: i32 = 192;
++    const LARGE_SIZE: i32 = 112;
+     const SMALL_SIZE: i32 = 48;
+ 
+     #[derive(Debug, Default)]
+diff --git a/src/gtk/playback-control.blp b/src/gtk/playback-control.blp
+index f239a48..292a363 100644
+--- a/src/gtk/playback-control.blp
++++ b/src/gtk/playback-control.blp
+@@ -6,71 +6,21 @@ using Gtk 4.0;
+ template $AmberolPlaybackControl: Widget {
+   Box center_box {
+     orientation: vertical;
+-    spacing: 6;
+-    width-request: 256;
+-
+-    Box controls_box {
+-      spacing: 24;
+-      halign: center;
+-      hexpand: true;
+-
+-      Button previous_button {
+-        icon-name: "media-skip-backward-symbolic";
+-        action-name: "win.previous";
+-        valign: center;
+-        tooltip-text: _("Play the Previous Song");
+-
+-        styles [
+-          "circular",
+-        ]
+-
+-        accessibility {
+-          label: C_("a11y", "Skip backwards");
+-        }
+-      }
+-
+-      Button play_button {
+-        icon-name: "media-playback-start-symbolic";
+-        action-name: "win.play";
+-        valign: center;
+-        tooltip-text: _("Toggle Play");
+-
+-        styles [
+-          "circular",
+-          "large",
+-        ]
+-
+-        accessibility {
+-          label: C_("a11y", "Toggle play");
+-        }
+-      }
+-
+-      Button next_button {
+-        icon-name: "media-skip-forward-symbolic";
+-        action-name: "win.next";
+-        valign: center;
+-        tooltip-text: _("Play the Next Song");
+-
+-        styles [
+-          "circular",
+-        ]
+-
+-        accessibility {
+-          label: C_("a11y", "Skip forward");
+-        }
+-      }
+-    }
++    hexpand: true;
++    spacing: 0;
+ 
+     $AmberolVolumeControl volume_control {
+-      hexpand: "true";
++      visible: false;
+     }
+ 
+     CenterBox {
++      hexpand: true;
++
+       [start]
+       Box start_box {
+         halign: start;
+-        spacing: 12;
+-        margin-end: 18;
++        valign: center;
++        spacing: 8;
+ 
+         ToggleButton playlist_button {
+           icon-name: "view-queue-symbolic";
+@@ -80,12 +30,20 @@ template $AmberolPlaybackControl: Widget {
+ 
+           styles [
+             "circular",
++            "eon-ring-ctrl",
+           ]
+ 
+           accessibility {
+             label: C_("a11y", "Toggle playlist");
+           }
+         }
++      }
++
++      [center]
++      Box controls_box {
++        spacing: 14;
++        halign: center;
++        valign: center;
+ 
+         ToggleButton shuffle_button {
+           icon-name: "media-playlist-shuffle-symbolic";
+@@ -93,21 +51,65 @@ template $AmberolPlaybackControl: Widget {
+           valign: center;
+           tooltip-text: _("Shuffle the Playlist");
+ 
++          styles [
++            "circular",
++            "eon-ring-ctrl",
++            "eon-ring-secondary",
++          ]
++
+           accessibility {
+             label: C_("a11y", "Shuffle");
+           }
++        }
++
++        Button previous_button {
++          icon-name: "media-skip-backward-symbolic";
++          action-name: "win.previous";
++          valign: center;
++          tooltip-text: _("Play the Previous Song");
+ 
+           styles [
+             "circular",
++            "eon-ring-ctrl",
+           ]
++
++          accessibility {
++            label: C_("a11y", "Skip backwards");
++          }
+         }
+-      }
+ 
+-      [end]
+-      Box end_box {
+-        halign: end;
+-        spacing: 12;
+-        margin-start: 18;
++        Button play_button {
++          icon-name: "media-playback-start-symbolic";
++          action-name: "win.play";
++          valign: center;
++          tooltip-text: _("Toggle Play");
++
++          styles [
++            "circular",
++            "eon-ring-ctrl",
++            "eon-ring-play",
++          ]
++
++          accessibility {
++            label: C_("a11y", "Toggle play");
++          }
++        }
++
++        Button next_button {
++          icon-name: "media-skip-forward-symbolic";
++          action-name: "win.next";
++          valign: center;
++          tooltip-text: _("Play the Next Song");
++
++          styles [
++            "circular",
++            "eon-ring-ctrl",
++          ]
++
++          accessibility {
++            label: C_("a11y", "Skip forward");
++          }
++        }
+ 
+         Button repeat_button {
+           icon-name: "media-playlist-consecutive-symbolic";
+@@ -117,12 +119,21 @@ template $AmberolPlaybackControl: Widget {
+ 
+           styles [
+             "circular",
++            "eon-ring-ctrl",
++            "eon-ring-secondary",
+           ]
+ 
+           accessibility {
+             label: C_("a11y", "Repeat");
+           }
+         }
++      }
++
++      [end]
++      Box end_box {
++        halign: end;
++        valign: center;
++        spacing: 8;
+ 
+         MenuButton menu_button {
+           menu-model: primary_menu;
+@@ -135,6 +146,8 @@ template $AmberolPlaybackControl: Widget {
+ 
+           styles [
+             "circular",
++            "eon-ring-ctrl",
++            "eon-ring-secondary",
+           ]
+ 
+           accessibility {
+@@ -177,11 +190,6 @@ menu primary_menu {
+   }
+ 
+   section {
+-    item {
+-      label: _("_Match Cover Art");
+-      action: "win.enable-recoloring";
+-    }
+-
+     item {
+       label: _("_Background Playback");
+       action: "app.background-play";
+@@ -219,7 +227,7 @@ menu primary_menu {
+     }
+ 
+     item {
+-      label: _("_About Amberol");
++      label: _("_About EON Music");
+       action: "app.about";
+     }
+ 
+diff --git a/src/gtk/song-details.blp b/src/gtk/song-details.blp
+index 3991ff7..a7c1465 100644
+--- a/src/gtk/song-details.blp
++++ b/src/gtk/song-details.blp
+@@ -6,37 +6,36 @@ using Gtk 4.0;
+ template $AmberolSongDetails: Widget {
+   Box {
+     orientation: vertical;
+-    spacing: 12;
++    halign: start;
++    valign: end;
++    spacing: 2;
+ 
+-    Box {
+-      orientation: vertical;
+-      valign: center;
+-      margin-start: 6;
+-      margin-end: 6;
++    $AmberolMarquee song_artist_label {
++      halign: start;
++      width-chars: "24";
+ 
+-      $AmberolMarquee song_title_label {
+-        width-chars: "20";
+-
+-        styles [
+-          "song-title",
+-        ]
+-      }
++      styles [
++        "song-artist",
++      ]
++    }
+ 
+-      $AmberolMarquee song_artist_label {
+-        width-chars: "25";
++    $AmberolMarquee song_title_label {
++      halign: start;
++      width-chars: "28";
+ 
+-        styles [
+-          "song-artist",
+-        ]
+-      }
++      styles [
++        "song-title",
++      ]
++    }
+ 
+-      $AmberolMarquee song_album_label {
+-        width-chars: "25";
++    $AmberolMarquee song_album_label {
++      visible: false;
++      halign: start;
++      width-chars: "24";
+ 
+-        styles [
+-          "song-album",
+-        ]
+-      }
++      styles [
++        "song-album",
++      ]
+     }
+   }
+ }
+diff --git a/src/gtk/style.css b/src/gtk/style.css
+index ce04c51..5f6ba2a 100644
+--- a/src/gtk/style.css
++++ b/src/gtk/style.css
+@@ -1,25 +1,20 @@
+-button.large {
+-  min-width: 48px;
+-  min-height: 48px;
+-}
++/* EON Music — Cinema full-bleed Artist Backdrop + Bottom HUD (Figma design) */
+ 
+-.main-box {
+-  padding: 6px;
+-  margin-left: 12px;
+-  margin-right: 12px;
++.main-box,
++.eon-music-hud {
++  padding: 0 22px 14px 22px;
++  margin: 0;
+ }
+ 
+ songcover {
+-  padding-bottom: 24px;
++  padding: 0;
+ }
+ 
+ songcover picture.cover,
+ songcover image.card {
+-  box-shadow: 0px 1px 6px rgba(0,0,0,0.3),
+-              0px 2px 12px rgba(0,0,0,0.15),
+-              0px 6px 32px rgba(0,0,0,0.1);
+-  border-radius: 12px;
+-  margin: 6px;
++  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.58), 0 1px 4px rgba(0, 0, 0, 0.4);
++  border-radius: 4px;
++  margin: 0;
+ }
+ 
+ image.card.small {
+@@ -27,35 +22,82 @@ image.card.small {
+   background-clip: padding-box;
+ }
+ 
+-.main-window songcover picture.cover {
+-  background: linear-gradient(to bottom, var(--background-color-0), var(--background-color-1));
++songdetails {
++  padding: 0 0 2px 0;
+ }
+ 
+-songdetails {
+-  padding-top: 12px;
+-  padding-bottom: 24px;
++songdetails label.song-artist {
++  font-size: 20pt;
++  font-weight: 600;
++  color: #ffffff;
++  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+ }
+ 
+ songdetails label.song-title {
+-  /* match title-1 */
+-  font-size: 15pt;
+-  font-weight: 800;
+-  padding-left: 12px;
+-  padding-right: 12px;
++  font-size: 12pt;
++  font-weight: 400;
++  color: rgba(241, 245, 249, 0.90);
++  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+ }
+ 
+-songdetails label.song-title,
+-songdetails label.song-artist,
+-songdetails label.song-album {
+-  min-height: 1.5em;
++.eon-music-time {
++  font-size: 9pt;
++  font-weight: 500;
++  color: rgba(241, 245, 249, 0.65);
++  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+ }
+ 
+ waveformview {
+-  padding-bottom: 6px;
++  padding: 0;
+ }
+ 
+ playbackcontrol {
+-  padding-bottom: 12px;
++  padding-top: 2px;
++  padding-bottom: 2px;
++}
++
++/* Crisp Figma white-outlined circular transport controls */
++button.eon-ring-ctrl,
++togglebutton.eon-ring-ctrl,
++menubutton.eon-ring-ctrl > button {
++  min-width: 34px;
++  min-height: 34px;
++  padding: 0;
++  border-radius: 999px;
++  background-color: rgba(10, 14, 20, 0.28);
++  background-image: none;
++  border: 1.5px solid rgba(255, 255, 255, 0.86);
++  color: #ffffff;
++  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
++  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
++}
++
++button.eon-ring-ctrl.eon-ring-play {
++  min-width: 38px;
++  min-height: 38px;
++}
++
++button.eon-ring-ctrl.eon-ring-secondary,
++togglebutton.eon-ring-ctrl.eon-ring-secondary,
++menubutton.eon-ring-ctrl.eon-ring-secondary > button {
++  min-width: 30px;
++  min-height: 30px;
++  border-color: rgba(255, 255, 255, 0.68);
++  color: rgba(255, 255, 255, 0.90);
++}
++
++button.eon-ring-ctrl:hover,
++togglebutton.eon-ring-ctrl:hover,
++menubutton.eon-ring-ctrl > button:hover {
++  background-color: rgba(255, 255, 255, 0.16);
++  border-color: #ffffff;
++  transform: scale(1.06);
++}
++
++togglebutton.eon-ring-ctrl:checked {
++  background-color: rgba(20, 198, 238, 0.24);
++  border-color: #14c6ee;
++  color: #14c6ee;
+ }
+ 
+ queuerow .currently-playing {
+@@ -103,56 +145,44 @@ dragoverlay {
+   filter: blur(6px);
+ }
+ 
+-.main-window {
+-  --sidebar-bg-color: rgb(0 0 0 / 6%);
+-  --sidebar-backdrop-color: rgb(0 0 0 / 3%);
+-  --sidebar-shade-color: rgb(0 0 0 / 10%);
+-  --sidebar-border-color: rgb(0 0 0 / 10%);
+-
+-  --accent-bg-color: rgb(0 0 0 / 75%);
+-  --accent-fg-color: white;
+-  --accent-color: oklab(from var(--accent-bg-color) var(--standalone-color-oklab));
++artistbackdrop {
++  background: #0c1015;
++}
+ 
+-  --scrollbar-outline-color: rgb(255 255 255 / 25%);
++.artist-bg-picture.is-fallback-blur {
++  filter: blur(22px);
++}
+ 
+-  background: linear-gradient(127deg, color-mix(in srgb, var(--background-color-0) 55%, transparent), color-mix(in srgb, var(--background-color-0) 0%, transparent) 70.71%),
+-              linear-gradient(217deg, color-mix(in srgb, var(--background-color-1) 55%, transparent), color-mix(in srgb, var(--background-color-1) 0%, transparent) 70.71%),
+-              linear-gradient(336deg, color-mix(in srgb, var(--background-color-2) 55%, transparent), color-mix(in srgb, var(--background-color-2) 0%, transparent) 70.71%);
+-  transition-property: background;
+-  transition-duration: 250ms;
++/* Subtle top vignette + rich bottom readability gradient letting artist photo shine */
++.artist-bg-scrim {
++  background: linear-gradient(
++    180deg,
++    rgba(8, 11, 16, 0.45) 0%,
++    rgba(8, 11, 16, 0.04) 16%,
++    rgba(8, 11, 16, 0.06) 54%,
++    rgba(8, 11, 16, 0.62) 82%,
++    rgba(8, 11, 16, 0.88) 100%
++  );
++  transition-property: opacity;
++  transition-duration: 420ms;
+   transition-timing-function: ease;
+ }
+ 
++.main-window {
++  --sidebar-bg-color: rgba(12, 16, 22, 0.86);
++  --sidebar-backdrop-color: rgba(12, 16, 22, 0.78);
++  --sidebar-shade-color: rgba(0, 0, 0, 0.35);
++  --sidebar-border-color: rgba(255, 255, 255, 0.10);
++  --headerbar-bg-color: transparent;
++  --headerbar-backdrop-color: transparent;
++  --headerbar-border-color: transparent;
++  --scrollbar-outline-color: rgb(255 255 255 / 25%);
++  background: transparent;
++}
++
+ .main-window > overlay-split-view > widget.background > playlistview {
+-  background: linear-gradient(127deg, color-mix(in srgb, var(--background-color-0) 55%, transparent), color-mix(in srgb, var(--background-color-0) 0%, transparent) 70.71%),
+-              linear-gradient(217deg, color-mix(in srgb, var(--background-color-1) 55%, transparent), color-mix(in srgb, var(--background-color-1) 0%, transparent) 70.71%),
+-              linear-gradient(336deg, color-mix(in srgb, var(--background-color-2) 55%, transparent), color-mix(in srgb, var(--background-color-2) 0%, transparent) 70.71%),
+-              var(--window-bg-color);
++  background: rgba(12, 16, 22, 0.86);
+   transition-property: background;
+   transition-duration: 250ms;
+   transition-timing-function: ease;
+ }
+-
+-.main-window volume > scale trough highlight {
+-  background: color-mix(in srgb, var(--accent-bg-color) var(--dim-opacity), transparent);
+-}
+-
+-volume:hover > scale { color: inherit; }
+-
+-volume > scale trough highlight { min-height: 12px; min-width: 12px; }
+-
+-volume > scale trough slider { opacity: 0; }
+-
+-@media (prefers-color-scheme: dark) {
+-  .main-window {
+-    --sidebar-bg-color: rgb(255 255 255 / 5.5%);
+-    --sidebar-backdrop-color: rgb(255 255 255 / 2.75%);
+-    --sidebar-shade-color: rgb(0 0 0 / 20%);
+-    --sidebar-border-color: rgb(0 0 0 / 28%);
+-
+-    --accent-bg-color: rgb(255 255 255 / 75%);
+-    --accent-fg-color: rgb(0 0 0 / 75%);
+-
+-    --scrollbar-outline-color: rgb(0 0 0 / 25%);
+-  }
+-}
+diff --git a/src/gtk/window.blp b/src/gtk/window.blp
+index 8e5ac23..b1553ed 100644
+--- a/src/gtk/window.blp
++++ b/src/gtk/window.blp
+@@ -6,119 +6,155 @@ using Adw 1;
+ 
+ template $AmberolWindow: Adw.ApplicationWindow {
+   handle-menubar-accel: true;
+-  width-request: 360;
+-  height-request: 660;
+-  default-width: 800;
++  width-request: 420;
++  height-request: 340;
++  default-width: 820;
++  default-height: 510;
+ 
+   content: WindowHandle {
+     $DragOverlay drag_overlay {
+       title: _("Drop a song to add it to the playlist");
+ 
+       child: Adw.ToastOverlay toast_overlay {
+-        child: Stack main_stack {
+-          transition-type: crossfade;
+-
+-          StackPage {
+-            name: "initial-view";
+-
+-            child: Adw.ToolbarView {
+-              [top]
+-              Adw.HeaderBar {
+-                show-title: false;
+-              }
+-
+-              content: Adw.Clamp {
+-                maximum-size: 450;
+-                vexpand: true;
+-                valign: fill;
+-
+-                child: Adw.StatusPage status_page {
+-                  margin-start: 12;
+-                  margin-end: 12;
+-                  title: "Amberol";
+-                  description: _("Select a file or a folder, or drag files from your file manager to the application window to add songs to the playlist");
+-
+-                  child: Box {
+-                    orientation: vertical;
+-                    halign: center;
+-                    homogeneous: true;
+-                    spacing: 12;
+-
+-                    Button restore_playlist_button {
+-                      label: _("Restore Playlist");
+-                      action-name: "queue.restore-playlist";
+-
+-                      styles [
+-                        "suggested-action",
+-                        "pill",
+-                      ]
+-                    }
++        child: Overlay {
++          child: $AmberolArtistBackdrop artist_bg_picture {
++            hexpand: true;
++            vexpand: true;
++
++            styles [
++              "artist-bg-picture",
++            ]
++          };
++
++          [overlay]
++          Box artist_bg_scrim {
++            hexpand: true;
++            vexpand: true;
++            can-target: false;
++            opacity: 0;
++
++            styles [
++              "artist-bg-scrim",
++            ]
++          }
+ 
+-                    Button add_folder_button {
+-                      label: _("Add Folder");
+-                      action-name: "queue.add-folder";
++          [overlay]
++          Stack main_stack {
++            transition-type: crossfade;
+ 
+-                      styles [
+-                        "pill",
+-                      ]
+-                    }
++            StackPage {
++              name: "initial-view";
+ 
+-                    Button {
+-                      label: _("Add Song");
+-                      action-name: "queue.add-song";
++              child: Adw.ToolbarView {
++                [top]
++                Adw.HeaderBar {
++                  show-title: false;
++                }
+ 
+-                      styles [
+-                        "pill",
+-                      ]
+-                    }
++                content: Adw.Clamp {
++                  maximum-size: 450;
++                  vexpand: true;
++                  valign: fill;
++
++                  child: Adw.StatusPage status_page {
++                    margin-start: 12;
++                    margin-end: 12;
++                    title: "EON Music";
++                    description: _("Select a file or a folder, or drag files from your file manager to the application window to add songs to the playlist");
++
++                    child: Box {
++                      orientation: vertical;
++                      halign: center;
++                      homogeneous: true;
++                      spacing: 12;
++
++                      Button restore_playlist_button {
++                        label: _("Restore Playlist");
++                        action-name: "queue.restore-playlist";
++
++                        styles [
++                          "suggested-action",
++                          "pill",
++                        ]
++                      }
++
++                      Button add_folder_button {
++                        label: _("Add Folder");
++                        action-name: "queue.add-folder";
++
++                        styles [
++                          "pill",
++                        ]
++                      }
++
++                      Button {
++                        label: _("Add Song");
++                        action-name: "queue.add-song";
++
++                        styles [
++                          "pill",
++                        ]
++                      }
++                    };
+                   };
+                 };
+               };
+-            };
+-          }
+-
+-          StackPage {
+-            name: "main-view";
++            }
+ 
+-            child: Adw.OverlaySplitView split_view {
+-              max-sidebar-width: 330;
+-              sidebar-width-fraction: 0.4;
++            StackPage {
++              name: "main-view";
+ 
+-              content: Adw.ToolbarView {
+-                [top]
+-                Adw.HeaderBar {
+-                  show-title: false;
+-                }
++              child: Adw.OverlaySplitView split_view {
++                collapsed: true;
++                show-sidebar: false;
++                max-sidebar-width: 320;
++                sidebar-width-fraction: 0.38;
+ 
+                 content: Box main_box {
+                   orientation: vertical;
+-                  valign: center;
++                  valign: end;
+                   vexpand: true;
+-                  spacing: 6;
++                  hexpand: true;
++                  spacing: 8;
+ 
+                   styles [
+                     "main-box",
++                    "eon-music-hud",
+                   ]
+ 
+-                  $AmberolSongCover song_cover {}
++                  // Row 1: Bottom-left Artist & Track + Bottom-right square Album Cover
++                  Box {
++                    orientation: horizontal;
++                    hexpand: true;
++                    valign: end;
++                    spacing: 16;
++
++                    $AmberolSongDetails song_details {
++                      hexpand: true;
++                      halign: start;
++                      valign: end;
++                    }
++
++                    $AmberolSongCover song_cover {
++                      halign: end;
++                      valign: end;
++                    }
++                  }
+ 
++                  // Row 2: Full-width ultra-thin cyan/white progress bar + subtle time captions
+                   Box {
+                     orientation: vertical;
+                     spacing: 2;
+-                    width-request: 256;
+-
+-                    Box {
+-                      halign: center;
++                    hexpand: true;
+ 
+-                      $AmberolWaveformView waveform_view {
+-                        can-focus: "true";
+-                      }
++                    $AmberolWaveformView waveform_view {
++                      hexpand: true;
++                      can-focus: "true";
+                     }
+ 
+                     CenterBox {
+                       orientation: horizontal;
+-                      width-request: 256;
+-                      halign: center;
++                      hexpand: true;
+ 
+                       [start]
+                       Label elapsed_label {
+@@ -129,7 +165,7 @@ template $AmberolWindow: Adw.ApplicationWindow {
+                         }
+ 
+                         styles [
+-                          "caption",
++                          "eon-music-time",
+                           "numeric",
+                         ]
+                       }
+@@ -143,36 +179,26 @@ template $AmberolWindow: Adw.ApplicationWindow {
+                         }
+ 
+                         styles [
+-                          "caption",
++                          "eon-music-time",
+                           "numeric",
+                         ]
+                       }
+                     }
+                   }
+ 
+-                  $AmberolSongDetails song_details {}
+-
++                  // Row 3: Bottom transport bar (Playlist left | Shuffle Prev Play Next Repeat center | Menu right)
+                   $AmberolPlaybackControl playback_control {
+-                    halign: "center";
+-                    margin-top: "0";
+-                    margin-bottom: "24";
++                    hexpand: true;
++                    halign: fill;
+                   }
+                 };
+-              };
+ 
+-              sidebar: $AmberolPlaylistView playlist_view {};
+-            };
++                sidebar: $AmberolPlaylistView playlist_view {};
++              };
++            }
+           }
+         };
+       };
+     }
+   };
+-
+-  Adw.Breakpoint {
+-    condition ("max-width: 560sp")
+-
+-    setters {
+-      split_view.collapsed: true;
+-    }
+-  }
+ }
+diff --git a/src/main.rs b/src/main.rs
+index e78428a..e5a20b2 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2,6 +2,8 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ mod application;
++mod artist_art;
++mod artist_backdrop;
+ mod audio;
+ mod config;
+ mod cover_picture;
+@@ -50,13 +52,20 @@ fn main() -> glib::ExitCode {
+     debug!("Setting up pulseaudio environment");
+     let app_id = APPLICATION_ID.trim_end_matches(".Devel");
+     env::set_var("PULSE_PROP_application.icon_name", app_id);
+-    env::set_var("PULSE_PROP_application.metadata().name", "Amberol");
++    env::set_var("PULSE_PROP_application.metadata().name", "EON Music");
+     env::set_var("PULSE_PROP_media.role", "music");
+ 
+     debug!("Loading resources");
+     let resources = match env::var("MESON_DEVENV") {
+-        Err(_) => gio::Resource::load(PKGDATADIR.to_owned() + "/amberol.gresource")
+-            .expect("Unable to find amberol.gresource"),
++        Err(_) => {
++            let dev_res = std::path::PathBuf::from("/workspace/build/share/amberol/amberol.gresource");
++            if dev_res.is_file() {
++                gio::Resource::load(&dev_res).expect("Unable to find dev amberol.gresource")
++            } else {
++                gio::Resource::load(PKGDATADIR.to_owned() + "/amberol.gresource")
++                    .expect("Unable to find amberol.gresource")
++            }
++        }
+         Ok(_) => match env::current_exe() {
+             Ok(path) => {
+                 let mut resource_path = path;
+@@ -74,8 +83,8 @@ fn main() -> glib::ExitCode {
+     gio::resources_register(&resources);
+ 
+     debug!("Setting up application (profile: {})", &PROFILE);
+-    glib::set_application_name("Amberol");
+-    glib::set_program_name(Some("amberol"));
++    glib::set_application_name("EON Music");
++    glib::set_program_name(Some("eon-music"));
+ 
+     gst::init().expect("Failed to initialize gstreamer");
+ 
+diff --git a/src/marquee.rs b/src/marquee.rs
+index 216b5d4..0a253f3 100644
+--- a/src/marquee.rs
++++ b/src/marquee.rs
+@@ -67,7 +67,7 @@ mod imp {
+             let widget = &*self.obj();
+ 
+             self.child.set_parent(widget);
+-            self.child.set_xalign(0.5);
++            self.child.set_xalign(0.0);
+ 
+             let target = adw::CallbackAnimationTarget::new(clone!(
+                 #[weak]
+diff --git a/src/waveform_view.rs b/src/waveform_view.rs
+index 50fb749..9cec1cd 100644
+--- a/src/waveform_view.rs
++++ b/src/waveform_view.rs
+@@ -153,198 +153,56 @@ mod imp {
+ 
+         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+             match orientation {
+-                gtk::Orientation::Horizontal => {
+-                    // We ask for as many samples we can fit within a 256 pixels wide area
+-                    if let Some(ref peaks) = *self.peaks.borrow() {
+-                        let n_peaks = peaks.len() as i32;
+-                        let width = i32::min(n_peaks * 4, 256);
+-
+-                        (width, width, -1, -1)
+-                    } else {
+-                        (256, 256, -1, -1)
+-                    }
+-                }
+-                gtk::Orientation::Vertical => (48, 48, -1, -1),
++                gtk::Orientation::Horizontal => (220, 640, -1, -1),
++                gtk::Orientation::Vertical => (16, 16, -1, -1),
+                 _ => (0, 0, -1, -1),
+             }
+         }
+ 
+         fn snapshot(&self, snapshot: &gtk::Snapshot) {
+             let widget = self.obj();
+-            let w = widget.width();
+-            let h = widget.height();
+-            if w == 0 || h == 0 {
++            let w = widget.width() as f32;
++            let h = widget.height() as f32;
++            if w <= 0.0 || h <= 0.0 {
+                 return;
+             }
+ 
+-            // Our reference line
+-            let center_y = h as f32 / 2.0;
+-
+-            // Grab the colors
+-            let hc = adw::StyleManager::default().is_high_contrast();
+-
+-            let style_context = widget.style_context();
+-            let color = style_context.color();
+-            let empty_opacity = if hc { 0.4 } else { 0.2 };
+-            let hover_opacity = if hc { 0.7 } else { 0.45 };
+-
+-            let empty_color = gdk::RGBA::new(
+-                color.red(),
+-                color.green(),
+-                color.blue(),
+-                color.alpha() * empty_opacity,
+-            );
+-
++            let bar_h: f32 = if self.hover_position.get().is_some() { 4.5 } else { 3.2 };
++            let y = (h - bar_h) * 0.5;
++            let pos = (self.position.get() as f32).clamp(0.0, 1.0);
+             let is_rtl = widget.direction() == gtk::TextDirection::Rtl;
+-            let bar_size = 2;
+-            let space_size = 2;
+-            let block_size = bar_size + space_size;
+-            let available_width = w;
+-
+-            if let Some(ref peaks) = *self.peaks.borrow() {
+-                let n_peaks = peaks.len() as i32;
+-                let waveform_width = w as f64;
+-
+-                // We have two cursors:
+-                //
+-                // 1. the state position, updated by the player
+-                // 2. the hover position, updated by the motion controller
+-                //
+-                // The hover position may be behind the state position, if we are
+-                // scrubbing backwards; or after the state position, if we are
+-                // scrubbing forward.
+-                //
+-                // The area between the state position and the hover position is
+-                // meant to be shown as a dimmed cursor color; the area between
+-                // the start of the waveform and the state position is meant to be
+-                // shown as a full cursor color; and the area between the hover
+-                // position and the end of the waveform is meant to be shown as a
+-                // current foreground color.
+-                let position = if is_rtl {
+-                    1.0 - self.position.get()
+-                } else {
+-                    self.position.get()
+-                };
+-                let mut cursor_pos: [f64; 2] =
+-                    [position * waveform_width, position * waveform_width];
+-                if let Some(hover) = self.hover_position.get() {
+-                    if is_rtl {
+-                        if hover <= position {
+-                            cursor_pos[1] = hover * waveform_width;
+-                        } else {
+-                            cursor_pos[0] = hover * waveform_width;
+-                        }
+-                    } else if hover <= position {
+-                        cursor_pos[0] = hover * waveform_width;
+-                    } else {
+-                        cursor_pos[1] = hover * waveform_width;
+-                    }
+-                }
+ 
+-                // If the number of samples is too big to fit into the available
+-                // width, we average the samples that fit within a bar
+-                let pixels_per_sample = if available_width > n_peaks * block_size {
+-                    block_size as f64
++            let track_color = gdk::RGBA::new(1.0, 1.0, 1.0, 0.78);
++            let played_color = gdk::RGBA::new(0.08, 0.78, 0.94, 1.0);
++            let hover_color = gdk::RGBA::new(0.45, 0.90, 0.98, 0.85);
++
++            // Full-width crisp light remaining track
++            let full_rect = graphene::Rect::new(0.0, y, w, bar_h);
++            snapshot.append_color(&track_color, &full_rect);
++
++            // Optional hover scrub preview segment
++            if let Some(hover) = self.hover_position.get() {
++                let hp = (hover as f32).clamp(0.0, 1.0);
++                let (x0, x1) = if is_rtl {
++                    let a = (1.0 - pos) * w;
++                    let b = (1.0 - hp) * w;
++                    (a.min(b), a.max(b))
+                 } else {
+-                    (available_width as f64 / 2.0) / n_peaks as f64
++                    let a = pos * w;
++                    let b = hp * w;
++                    (a.min(b), a.max(b))
+                 };
+-
+-                let mut current_pixel = 0.0;
+-                let mut samples_in_accum = 0;
+-                let mut accum = PeakPair::new(0.0, 0.0);
+-                let mut offset = if is_rtl { waveform_width } else { 0.0 };
+-
+-                for (i, sample) in peaks.iter().enumerate() {
+-                    current_pixel += pixels_per_sample;
+-                    samples_in_accum += 1;
+-                    accum.left += sample.left;
+-                    accum.right += sample.right;
+-                    if current_pixel > bar_size as f64 || i == peaks.len() - 1 {
+-                        accum /= samples_in_accum as f64;
+-
+-                        // Scale by half: left goes in the upper half of the
+-                        // available space, and right goes in the lower half
+-                        let mut left = accum.left / 2.0;
+-                        let mut right = accum.right / 2.0;
+-
+-                        // We optionally apply the scaling factor computed
+-                        // during the animation
+-                        if let Some(factor) = self.factor.get() {
+-                            left *= factor.clamp(0.0, 1.0);
+-                            right *= factor.clamp(0.0, 1.0);
+-                        }
+-
+-                        // The block rectangle, clamped to avoid overdrawing
+-                        let block = {
+-                            let x = if is_rtl {
+-                                offset as f32 - bar_size as f32
+-                            } else {
+-                                offset as f32
+-                            };
+-                            let y =
+-                                f32::clamp(center_y - right as f32 * h as f32, 0.0, h as f32 / 2.0);
+-                            let width: f32 = 2.0;
+-                            let height = f32::clamp(
+-                                right as f32 * h as f32 + left as f32 * h as f32,
+-                                2.0,
+-                                h as f32,
+-                            );
+-
+-                            graphene::Rect::new(x, y, width, height)
+-                        };
+-
+-                        if is_rtl {
+-                            if offset > cursor_pos[0] {
+-                                snapshot.append_color(&color, &block);
+-                            } else if offset > cursor_pos[1] {
+-                                let hover_color = gdk::RGBA::new(
+-                                    color.red(),
+-                                    color.green(),
+-                                    color.blue(),
+-                                    color.alpha() * hover_opacity,
+-                                );
+-                                snapshot.append_color(&hover_color, &block);
+-                            } else {
+-                                snapshot.append_color(&empty_color, &block);
+-                            }
+-                        } else if offset < cursor_pos[0] {
+-                            snapshot.append_color(&color, &block);
+-                        } else if offset < cursor_pos[1] {
+-                            let hover_color = gdk::RGBA::new(
+-                                color.red(),
+-                                color.green(),
+-                                color.blue(),
+-                                color.alpha() * hover_opacity,
+-                            );
+-                            snapshot.append_color(&hover_color, &block);
+-                        } else {
+-                            snapshot.append_color(&empty_color, &block);
+-                        }
+-
+-                        accum.left = 0.0;
+-                        accum.right = 0.0;
+-                        samples_in_accum = 0;
+-                        current_pixel -= bar_size as f64;
+-
+-                        if is_rtl {
+-                            offset -= block_size as f64;
+-                        } else {
+-                            offset += block_size as f64;
+-                        }
+-                    }
+-                }
+-            } else {
+-                let mut offset = space_size;
+-                while offset < w - space_size {
+-                    let x = offset as f32;
+-                    let y = center_y - 1.0;
+-                    let width = bar_size as f32;
+-                    let height: f32 = 2.0;
+-                    snapshot.append_color(&color, &graphene::Rect::new(x, y, width, height));
+-
+-                    offset += block_size;
++                if x1 > x0 {
++                    snapshot.append_color(&hover_color, &graphene::Rect::new(x0, y, x1 - x0, bar_h));
+                 }
+             }
++
++            // Played bright cyan segment
++            let played_w = pos * w;
++            if played_w > 0.0 {
++                let px = if is_rtl { w - played_w } else { 0.0 };
++                snapshot.append_color(&played_color, &graphene::Rect::new(px, y, played_w, bar_h));
++            }
+         }
+     }
+ }
+diff --git a/src/window.rs b/src/window.rs
+index fafd58a..f1b5c83 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -15,6 +15,8 @@ use gtk::{gdk, gio, glib, prelude::*, CompositeTemplate};
+ use log::debug;
+ 
+ use crate::{
++    artist_art,
++    artist_backdrop::ArtistBackdrop,
+     audio::{AudioPlayer, RepeatMode, ReplayGainMode, Song},
+     config::APPLICATION_ID,
+     drag_overlay::DragOverlay,
+@@ -53,6 +55,10 @@ mod imp {
+         #[template_child]
+         pub toast_overlay: TemplateChild<adw::ToastOverlay>,
+         #[template_child]
++        pub artist_bg_picture: TemplateChild<ArtistBackdrop>,
++        #[template_child]
++        pub artist_bg_scrim: TemplateChild<gtk::Box>,
++        #[template_child]
+         pub main_stack: TemplateChild<gtk::Stack>,
+         #[template_child]
+         pub status_page: TemplateChild<adw::StatusPage>,
+@@ -79,6 +85,8 @@ mod imp {
+ 
+         pub provider: gtk::CssProvider,
+         pub settings: gio::Settings,
++        pub artist_bg_gen: Cell<u64>,
++        pub current_artist_bg: RefCell<Option<PathBuf>>,
+ 
+         pub playlist_shuffled: Cell<bool>,
+         pub playlist_visible: Cell<bool>,
+@@ -104,6 +112,7 @@ mod imp {
+         type ParentType = adw::ApplicationWindow;
+ 
+         fn class_init(klass: &mut Self::Class) {
++            ArtistBackdrop::ensure_type();
+             Self::bind_template(klass);
+ 
+             klass.install_action("win.play", None, move |win, _, _| {
+@@ -239,6 +248,8 @@ mod imp {
+                 song_cover: TemplateChild::default(),
+                 split_view: TemplateChild::default(),
+                 toast_overlay: TemplateChild::default(),
++                artist_bg_picture: TemplateChild::default(),
++                artist_bg_scrim: TemplateChild::default(),
+                 drag_overlay: TemplateChild::default(),
+                 playback_control: TemplateChild::default(),
+                 waveform_view: TemplateChild::default(),
+@@ -257,6 +268,8 @@ mod imp {
+                 replaygain_mode: Cell::new(ReplayGainMode::default()),
+                 provider: gtk::CssProvider::new(),
+                 settings: utils::settings_manager(),
++                artist_bg_gen: Cell::new(0),
++                current_artist_bg: RefCell::new(None),
+                 notify_playing_id: RefCell::new(None),
+                 notify_position_id: RefCell::new(None),
+                 notify_song_id: RefCell::new(None),
+@@ -408,8 +421,10 @@ impl Window {
+ 
+     fn restore_window_state(&self) {
+         let settings = utils::settings_manager();
+-        let width = settings.int("window-width");
+-        let height = settings.int("window-height");
++        let raw_w = settings.int("window-width");
++        let raw_h = settings.int("window-height");
++        let width = if raw_w <= 600 { 820 } else { raw_w };
++        let height = if raw_h <= 400 { 510 } else { raw_h };
+         self.set_default_size(width, height);
+     }
+ 
+@@ -1266,12 +1281,14 @@ impl Window {
+     fn update_play_button(&self) {
+         if let Some(player) = self.player() {
+             let state = player.state();
++            let playing = state.playing();
+             let play_button = self.imp().playback_control.play_button();
+-            if state.playing() {
++            if playing {
+                 play_button.set_icon_name("media-playback-pause-symbolic");
+             } else {
+                 play_button.set_icon_name("media-playback-start-symbolic");
+             }
++            self.imp().artist_bg_picture.set_playing(playing);
+         }
+     }
+ 
+@@ -1403,57 +1420,91 @@ impl Window {
+         }
+     }
+ 
++    fn clear_artist_background(&self) {
++        let imp = self.imp();
++        imp.provider.load_from_string("");
++        imp.artist_bg_picture.clear();
++        imp.artist_bg_scrim.set_opacity(0.0);
++        imp.main_stack.remove_css_class("main-window");
++        *imp.current_artist_bg.borrow_mut() = None;
++    }
++
+     fn update_style(&self, song: Option<&Song>) {
+         let imp = self.imp();
++        let next_gen = imp.artist_bg_gen.get().wrapping_add(1);
++        imp.artist_bg_gen.set(next_gen);
+ 
+         if !imp.settings.boolean("enable-recoloring") {
+-            imp.provider.load_from_string("");
+-            imp.main_stack.remove_css_class("main-window");
++            self.clear_artist_background();
++            self.action_set_enabled("win.enable-recoloring", song.is_some());
+             return;
+         }
+ 
+-        if let Some(song) = song {
+-            if let Some(bg_colors) = song.cover_palette() {
+-                let mut css = String::new();
+-
+-                css.push_str(":root {");
++        let Some(song) = song else {
++            self.clear_artist_background();
++            self.action_set_enabled("win.enable-recoloring", false);
++            return;
++        };
+ 
+-                let n_colors = bg_colors.len();
+-                for (i, color) in bg_colors.iter().enumerate().take(n_colors) {
+-                    let s = format!("--background-color-{}: {};", i, color);
+-                    css.push_str(&s);
+-                }
++        self.action_set_enabled("win.enable-recoloring", true);
++        let artist = song.artist();
++        let song_path = song.file().path();
++        let cover_fallback = song.cover_cache();
++
++        let (tx, rx) = async_channel::bounded::<(PathBuf, bool)>(16);
++        std::thread::spawn(move || {
++            artist_art::resolve_artist_gallery(
++                &artist,
++                song_path.as_deref(),
++                cover_fallback.as_deref(),
++                |path, is_artist_photo| {
++                    let _ = tx.send_blocking((path, is_artist_photo));
++                },
++            );
++        });
+ 
+-                for i in n_colors + 1 - 1..5 {
+-                    css.push_str(&format!(
+-                        "--background-color-{}: var(--window-bg-color);",
+-                        i
+-                    ));
++        glib::spawn_future_local(clone!(
++            #[weak(rename_to = win)]
++            self,
++            async move {
++                let mut first = true;
++                while let Ok((path, is_artist_photo)) = rx.recv().await {
++                    let imp = win.imp();
++                    if imp.artist_bg_gen.get() != next_gen
++                        || !imp.settings.boolean("enable-recoloring")
++                    {
++                        break;
++                    }
++                    if first {
++                        first = false;
++                        *imp.current_artist_bg.borrow_mut() = Some(path.clone());
++                        imp.artist_bg_picture.set_first_photo(&path, is_artist_photo);
++                        imp.artist_bg_scrim.set_opacity(1.0);
++                        if !imp.main_stack.has_css_class("main-window") {
++                            imp.main_stack.add_css_class("main-window");
++                        }
++                        if let Some(player) = win.player() {
++                            imp.artist_bg_picture.set_playing(player.state().playing());
++                        }
++                    } else {
++                        imp.artist_bg_picture.push_gallery_photo(&path);
++                    }
+                 }
+-
+-                css.push_str("}");
+-
+-                imp.provider.load_from_string(&css);
+-                if !imp.main_stack.has_css_class("main-window") {
+-                    imp.main_stack.add_css_class("main-window");
++                if first {
++                    let imp = win.imp();
++                    if imp.artist_bg_gen.get() == next_gen {
++                        win.clear_artist_background();
++                    }
+                 }
+-
+-                self.action_set_enabled("win.enable-recoloring", true);
+-
+-                return;
+             }
+-        }
+-
+-        imp.provider.load_from_string("");
+-        imp.main_stack.remove_css_class("main-window");
+-        self.action_set_enabled("win.enable-recoloring", false);
++        ));
+     }
+ 
+     fn update_title(&self, song: Option<&Song>) {
+         if let Some(song) = song {
+             self.set_title(Some(&format!("{} - {}", song.artist(), song.title())));
+         } else {
+-            self.set_title(Some("Amberol"));
++            self.set_title(Some("EON Music"));
+         }
+     }
+ 

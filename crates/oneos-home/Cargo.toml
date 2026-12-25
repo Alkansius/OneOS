@@ -1,0 +1,13 @@
+[package]
+name = "oneos-home"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OneOS iPhone-style fullscreen desktop home screen, app grid, Spotlight search & GSettings bridge"
+
+[dependencies]
+gtk4.workspace = true
+libadwaita.workspace = true
+gtk4-layer-shell.workspace = true
+eon-core.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,43 @@
+#!/bin/sh
+# EON-DE Wayland Login Greeter launcher (invoked by greetd via eon-greeter.toml).
+# Launches eon-greeter inside Cage (or falls back to labwc kiosk mode).
+
+if [ -f /etc/environment ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/environment
+    set +a
+fi
+
+export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
+export WLR_LIBINPUT_NO_DEVICES="${WLR_LIBINPUT_NO_DEVICES:-1}"
+export GDK_BACKEND=wayland
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP="OneOS:wlroots"
+export XCURSOR_THEME="${XCURSOR_THEME:-breeze_cursors}"
+export XCURSOR_SIZE="${XCURSOR_SIZE:-20}"
+unset GTK_THEME
+export MUSL_LOCPATH="${MUSL_LOCPATH:-/usr/share/i18n/locales/musl}"
+export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
+export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us,ua}"
+export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-grp:win_space_toggle}"
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -w /run/eon-greeter ]; then
+    export XDG_RUNTIME_DIR="/run/eon-greeter"
+fi
+
+GREETER_BIN="/usr/libexec/eon-greeter"
+[ -x "$GREETER_BIN" ] || GREETER_BIN="/workspace/greeter/eon-greeter"
+
+[ -t 1 ] && printf '\033[2J\033[H\033[?25l' 2>/dev/null || true
+
+if [ -x /usr/bin/cage ] && [ -x "$GREETER_BIN" ]; then
+    if [ -w /run/eon-greeter ]; then
+        exec /usr/bin/cage -s -d -m last -- "$GREETER_BIN" >>/run/eon-greeter/greeter.log 2>&1
+    fi
+    exec /usr/bin/cage -s -d -m last -- "$GREETER_BIN" >/dev/null 2>&1
+fi
+
+LABWC_BIN="/usr/bin/labwc"
+[ -x "$LABWC_BIN" ] || LABWC_BIN="/workspace/build/bin/labwc"
+exec "$LABWC_BIN" -S "$GREETER_BIN" >/dev/null 2>&1

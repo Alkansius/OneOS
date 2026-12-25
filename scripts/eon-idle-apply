@@ -1,0 +1,61 @@
+#!/bin/sh
+# Apply EON OS screen blank & automatic suspend timeouts via swayidle + wlopm.
+# Reads ~/.config/eon-de/power.conf (created by EON Settings -> Power).
+set -eu
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/eon-de/power.conf"
+screen_blank_sec=300
+sleep_battery_sec=900
+sleep_ac_sec=1800
+
+if [ -f "$CONF" ]; then
+    while IFS='=' read -r k v; do
+        case "$k" in
+            screen_blank_sec)  screen_blank_sec="$v" ;;
+            sleep_battery_sec) sleep_battery_sec="$v" ;;
+            sleep_ac_sec)      sleep_ac_sec="$v" ;;
+        esac
+    done < "$CONF"
+fi
+
+# Stop any previous swayidle instance owned by this user.
+if command -v pkill >/dev/null 2>&1; then
+    pkill -u "$(id -u)" -x swayidle >/dev/null 2>&1 || true
+fi
+
+command -v swayidle >/dev/null 2>&1 || exit 0
+[ -n "${WAYLAND_DISPLAY:-}" ] || exit 0
+
+set -- swayidle -w
+
+if [ "${screen_blank_sec:-0}" -gt 0 ] 2>/dev/null; then
+    if command -v wlopm >/dev/null 2>&1; then
+        set -- "$@" \
+            timeout "$screen_blank_sec" "wlopm --off '*'" \
+            resume "wlopm --on '*'"
+    fi
+fi
+
+# Battery auto-suspend (triggers only when no AC adapter is online)
+if [ "${sleep_battery_sec:-0}" -gt 0 ] 2>/dev/null; then
+    set -- "$@" \
+        timeout "$sleep_battery_sec" \
+        "sh -c 'ac=0; for f in /sys/class/power_supply/*/online; do [ -r \"\$f\" ] && [ \"\$(cat \"\$f\" 2>/dev/null)\" = \"1\" ] && ac=1; done; if [ \"\$ac\" = \"0\" ]; then loginctl suspend; fi'"
+fi
+
+# AC power auto-suspend (triggers only when on AC power or desktop without battery)
+if [ "${sleep_ac_sec:-0}" -gt 0 ] 2>/dev/null; then
+    set -- "$@" \
+        timeout "$sleep_ac_sec" \
+        "sh -c 'ac=0; has_bat=0; for d in /sys/class/power_supply/*; do [ -r \"\$d/type\" ] || continue; t=\"\$(cat \"\$d/type\" 2>/dev/null)\"; [ \"\$t\" = \"Battery\" ] && has_bat=1; [ -r \"\$d/online\" ] && [ \"\$(cat \"\$d/online\" 2>/dev/null)\" = \"1\" ] && ac=1; done; if [ \"\$ac\" = \"1\" ] || [ \"\$has_bat\" = \"0\" ]; then loginctl suspend; fi'"
+fi
+
+# Lock screen cleanly before entering suspend
+if command -v eon-lock-screen >/dev/null 2>&1; then
+    set -- "$@" before-sleep "eon-lock-screen"
+fi
+
+# Only spawn swayidle if at least one timeout or before-sleep hook is configured
+if [ "$#" -gt 2 ]; then
+    nohup "$@" >/tmp/eon-swayidle.log 2>&1 &
+fi

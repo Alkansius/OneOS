@@ -1,0 +1,77 @@
+# EON-Dark window theme for labwc (aligned with EONos Obsidian + Cyan design)
+
+border.width: 1
+border.color: #262c34
+padding.height: 8
+window.titlebar.padding.width: 4
+window.titlebar.padding.height: 8
+
+# Title text
+window.label.text.justify: Center
+
+# Titlebar buttons (28x28 floating circles on normal windows; 36x36 corner quarter-circles on maximized/tiled)
+window.button.width: 28
+window.button.height: 28
+window.button.spacing: 6
+window.button.hover.bg.corner-radius: 0
+window.button.hover.bg.color: #00000000
+
+# Active window (solid base; compositor dynamically applies 94% on floating/tiled and 100% on maximized)
+window.active.title.bg: Solid
+window.active.title.bg.color: #12161b
+window.active.label.text.color: #f1f5f9
+window.active.border.color: #2f3740
+window.active.handle.bg.color: #12161b
+window.active.grip.bg.color: #12161b
+window.active.button.unpressed.image.color: #cbd5e1
+window.active.button.hover.image.color: #ffffff
+
+# Inactive window (solid base; compositor dynamically applies 89% on floating/tiled and 100% on maximized)
+window.inactive.title.bg: Solid
+window.inactive.title.bg.color: #13171b
+window.inactive.label.text.color: #64748b
+window.inactive.border.color: #262c34
+window.inactive.handle.bg.color: #13171b
+window.inactive.grip.bg.color: #13171b
+window.inactive.button.unpressed.image.color: #475569
+
+# Drop shadows (subtle velvety depth on floating windows; disabled on maximized/tiled)
+window.active.shadow.size: 48
+window.active.shadow.color: #000000d8
+window.inactive.shadow.size: 26
+window.inactive.shadow.color: #00000090
+
+# Menus (right-click / window menu — solid obsidian)
+menu.width.min: 140
+menu.width.max: 240
+menu.border.width: 1
+menu.border.color: #26313d
+menu.items.padding.x: 10
+menu.items.padding.y: 6
+menu.items.bg.color: #12161b
+menu.items.text.color: #e2e8f0
+menu.items.active.bg.color: #3d848d
+menu.items.active.text.color: #ffffff
+menu.separator.width: 1
+menu.separator.padding.width: 8
+menu.separator.padding.height: 4
+menu.separator.color: #222d38
+
+# OSD (Alt+Tab live preview cards — translucent obsidian + cyan active card)
+osd.bg.color: #0d1117e8
+osd.border.width: 1
+osd.border.color: #26313d
+osd.label.text.color: #f1f5f9
+osd.window-switcher.padding: 12
+osd.window-switcher.item.padding.x: 10
+osd.window-switcher.item.padding.y: 6
+osd.window-switcher.item.active.border.width: 1
+osd.window-switcher.style-thumbnail.width.max: 84%
+osd.window-switcher.style-thumbnail.padding: 14
+osd.window-switcher.style-thumbnail.item.width: 240
+osd.window-switcher.style-thumbnail.item.height: 175
+osd.window-switcher.style-thumbnail.item.padding: 12
+osd.window-switcher.style-thumbnail.item.active.border.width: 2
+osd.window-switcher.style-thumbnail.item.active.border.color: #37c7c9
+osd.window-switcher.style-thumbnail.item.active.bg.color: #16232e
+osd.window-switcher.style-thumbnail.item.icon.size: 44

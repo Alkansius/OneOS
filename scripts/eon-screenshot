@@ -1,0 +1,59 @@
+#!/bin/sh
+# EON-DE Wayland screenshot utility (grim + slurp + wl-copy + satty).
+# Modes:
+#   area     (Print)        — select region, save to ~/Pictures/Screenshots, copy to clipboard
+#   full     (Shift+Print)  — capture full screen, save to ~/Pictures/Screenshots, copy to clipboard
+#   annotate (Ctrl+Print)   — select region and open directly in Satty annotation editor
+set -eu
+
+MODE="${1:-area}"
+PIC_DIR="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"
+mkdir -p "$PIC_DIR"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+OUT_FILE="${PIC_DIR}/Screenshot-${STAMP}.png"
+
+notify_saved() {
+    file="$1"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "EON Screenshot" -i "applets-screenshooter" \
+            "Screenshot saved" \
+            "Copied to clipboard • $(basename "$file")" 2>/dev/null || true
+    fi
+}
+
+select_region() {
+    slurp -b 0c101588 -c 3ec3e4ff -s 3ec3e41a -w 2
+}
+
+case "$MODE" in
+    full)
+        grim "$OUT_FILE"
+        if command -v wl-copy >/dev/null 2>&1; then
+            wl-copy --type image/png < "$OUT_FILE" || true
+        fi
+        notify_saved "$OUT_FILE"
+        ;;
+    annotate)
+        GEOM="$(select_region)" || exit 0
+        [ -n "$GEOM" ] || exit 0
+        if command -v satty >/dev/null 2>&1; then
+            grim -g "$GEOM" - | satty --filename - \
+                --output-filename "$OUT_FILE" \
+                --copy-command "wl-copy --type image/png" \
+                --early-exit
+        else
+            grim -g "$GEOM" "$OUT_FILE"
+            command -v wl-copy >/dev/null 2>&1 && wl-copy --type image/png < "$OUT_FILE" || true
+            notify_saved "$OUT_FILE"
+        fi
+        ;;
+    area|*)
+        GEOM="$(select_region)" || exit 0
+        [ -n "$GEOM" ] || exit 0
+        grim -g "$GEOM" "$OUT_FILE"
+        if command -v wl-copy >/dev/null 2>&1; then
+            wl-copy --type image/png < "$OUT_FILE" || true
+        fi
+        notify_saved "$OUT_FILE"
+        ;;
+esac

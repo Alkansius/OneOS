@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[uk]=Налаштування
+Comment=Configure desktop, hardware, network, and system settings
+Comment[uk]=Налаштування робочого столу, обладнання, мережі та системи
+Icon=preferences-system
+Exec=eon-settings
+Terminal=false
+Categories=Settings;System;
+Keywords=Settings;Preferences;Display;Scale;Wi-Fi;Network;Sound;Bluetooth;Wallpaper;Accent;Налаштування;
+StartupWMClass=org.eonos.Settings

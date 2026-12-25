@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# OpenRC service for EON-DE greetd login greeter (eon-greeter)
+
+name="eon-greeter"
+description="EON-DE Wayland Login Greeter (greetd)"
+supervisor=supervise-daemon
+command=/usr/sbin/greetd
+command_args="--config /etc/greetd/eon-greeter.toml"
+output_log="/run/eon-greeter/greetd.log"
+error_log="/run/eon-greeter/greetd.log"
+
+depend() {
+	provide display-manager
+	need dbus elogind polkit udev localmount
+	after plymouth-quit modules
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o eon-greeter:eon-greeter /var/lib/eon-greeter
+	checkpath -d -m 0755 -o eon-greeter:eon-greeter /run/eon-greeter
+}

@@ -1,0 +1,320 @@
+/* EON Phone — Faithful Sailfish OS Silica Ambience Phone UI (matching Xperia XA2). */
+
+window.eon-phone-window {
+    background-image:
+        radial-gradient(ellipse at 52% 28%, rgba(46, 178, 198, 0.26) 0%, rgba(18, 62, 76, 0.14) 46%, rgba(7, 14, 20, 0.0) 76%),
+        linear-gradient(175deg, rgba(16, 46, 58, 0.94) 0%, rgba(11, 28, 37, 0.96) 46%, rgba(8, 18, 25, 0.98) 100%);
+    background-color: #091820;
+    color: #f0f7fa;
+    font-family: "Inter", "DejaVu Sans", sans-serif;
+    border-top: 2px solid @eon_accent;
+}
+
+/* Sailfish top tabs directly under the glowing top accent edge */
+.eon-phone-tabs {
+    padding: 12px 22px 4px 22px;
+    border: none;
+    background-color: transparent;
+}
+
+button.eon-phone-tab {
+    padding: 4px 2px 8px 2px;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: rgba(240, 247, 250, 0.86);
+    font-size: 14px;
+    font-weight: 400;
+    box-shadow: none;
+    transition: color 140ms ease, border-color 140ms ease;
+}
+
+button.eon-phone-tab:hover {
+    background-color: transparent;
+    color: #ffffff;
+}
+
+button.eon-phone-tab.is-active {
+    background-color: transparent;
+    color: #6ee7e7;
+    font-weight: 400;
+    border-bottom: 2px solid #6ee7e7;
+}
+
+button.eon-phone-icon-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    border: none;
+    color: rgba(240, 247, 250, 0.65);
+    box-shadow: none;
+    background-image: none;
+    -gtk-icon-style: symbolic;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+button.eon-phone-icon-btn:hover {
+    background-color: rgba(110, 231, 231, 0.14);
+    color: #ffffff;
+}
+
+/* Subtle connected phone footer indicator */
+.eon-phone-status-pill {
+    font-size: 11px;
+    font-weight: 400;
+    color: rgba(240, 247, 250, 0.42);
+}
+
+.eon-phone-status-pill.is-connected {
+    color: rgba(140, 228, 236, 0.72);
+}
+
+/* Active Call translucent Silica glass strip */
+.eon-phone-call-card {
+    margin: 10px 20px 0 20px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background-color: rgba(110, 231, 231, 0.12);
+    border: none;
+}
+
+.eon-phone-call-name {
+    font-size: 14px;
+    font-weight: 500;
+    color: #ffffff;
+}
+
+.eon-phone-call-state {
+    font-size: 11.5px;
+    color: #6ee7e7;
+}
+
+.eon-phone-avatar {
+    border-radius: 999px;
+    background-color: rgba(110, 231, 231, 0.16);
+    border: none;
+}
+
+.eon-phone-avatar-initial {
+    font-size: 15px;
+    font-weight: 300;
+    color: #6ee7e7;
+}
+
+/* Pure floating Sailfish number field (no box, no bottom border) */
+.eon-phone-number-wrap {
+    margin: 0 28px 10px 28px;
+    padding: 0;
+    background-color: transparent;
+    border: none;
+}
+
+entry.eon-phone-number-entry {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    font-size: 22px;
+    font-weight: 300;
+    color: #ffffff;
+    caret-color: #ffffff;
+    font-feature-settings: "tnum";
+    letter-spacing: 0.02em;
+}
+
+entry.eon-phone-number-entry.has-number {
+    font-size: 28px;
+    letter-spacing: 0.05em;
+}
+
+entry.eon-phone-number-entry placeholder {
+    color: rgba(240, 247, 250, 0.88);
+    font-weight: 300;
+}
+
+/* Classic Sailfish OS floating keypad (light numerals + lowercase sub-letters) */
+button.eon-phone-key {
+    min-width: 82px;
+    min-height: 54px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    transition: background-color 110ms ease;
+}
+
+button.eon-phone-key:hover {
+    background-color: rgba(110, 231, 231, 0.12);
+}
+
+button.eon-phone-key:active {
+    background-color: rgba(110, 231, 231, 0.26);
+}
+
+.eon-phone-key-digit {
+    font-size: 25px;
+    font-weight: 300;
+    color: #f4fafe;
+    font-feature-settings: "tnum";
+}
+
+.eon-phone-key-sub {
+    font-size: 11px;
+    font-weight: 300;
+    color: rgba(232, 244, 248, 0.72);
+    margin-top: -3px;
+}
+
+/* Sailfish frosted Call button (pill-shaped in EON OS unified language) */
+button.eon-phone-dial-btn {
+    min-width: 174px;
+    min-height: 40px;
+    padding: 0 28px;
+    margin-top: 8px;
+    border-radius: 999px;
+    background-color: rgba(168, 218, 228, 0.22);
+    background-image: none;
+    border: none;
+    color: rgba(244, 250, 254, 0.94);
+    font-size: 14.5px;
+    font-weight: 400;
+    box-shadow: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+button.eon-phone-dial-btn:hover {
+    background-color: rgba(110, 231, 231, 0.34);
+    color: #ffffff;
+}
+
+button.eon-phone-dial-btn:active {
+    background-color: rgba(110, 231, 231, 0.48);
+    color: #06141a;
+}
+
+button.eon-phone-dial-btn:disabled {
+    background-color: rgba(168, 218, 228, 0.12);
+    color: rgba(240, 247, 250, 0.42);
+}
+
+/* Subtle Sailfish audio route switcher tucked cleanly beneath Call */
+button.eon-phone-route-btn {
+    padding: 3px 12px;
+    border-radius: 999px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    color: rgba(240, 247, 250, 0.48);
+    font-size: 11px;
+    font-weight: 400;
+    box-shadow: none;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+button.eon-phone-route-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+button.eon-phone-route-btn.is-laptop {
+    color: rgba(110, 231, 231, 0.78);
+}
+
+button.eon-phone-row-call {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    color: #6ee7e7;
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+}
+
+button.eon-phone-row-call:hover {
+    background-color: rgba(110, 231, 231, 0.18);
+    color: #ffffff;
+}
+
+button.eon-phone-hangup-btn {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(239, 68, 68, 0.26);
+    background-image: none;
+    border: none;
+    color: #fca5a5;
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+}
+
+button.eon-phone-hangup-btn:hover {
+    background-color: #ef4444;
+    color: #ffffff;
+}
+
+/* SilicaListView airy rows — bottom glow on hover (no rectangular highlight) */
+.eon-phone-row {
+    padding: 10px 8px;
+    border-radius: 0;
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    transition: background-image 120ms ease, box-shadow 120ms ease;
+}
+
+.eon-phone-row:hover {
+    background-color: rgba(110, 231, 231, 0.10);
+    background-image: none;
+    box-shadow: none;
+}
+
+.eon-phone-row-name {
+    font-size: 14px;
+    font-weight: 400;
+    color: #f4fafe;
+}
+
+.eon-phone-row-sub {
+    font-size: 11.5px;
+    color: rgba(240, 247, 250, 0.56);
+    font-feature-settings: "tnum";
+}
+
+.eon-phone-dir-missed {
+    color: #fca5a5;
+}
+
+.eon-phone-dir-outgoing {
+    color: #6ee7e7;
+}
+
+.eon-phone-dir-incoming {
+    color: #86efac;
+}
+
+entry.eon-phone-search {
+    margin: 8px 20px 4px 20px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: none;
+    color: #f1f5f9;
+    font-size: 13px;
+}
+
+.eon-phone-empty {
+    color: rgba(240, 247, 250, 0.48);
+    font-size: 13px;
+    font-weight: 300;
+    margin-top: 40px;
+}

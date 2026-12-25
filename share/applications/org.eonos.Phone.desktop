@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Phone
+Name[uk]=Телефон
+Comment=Make and receive calls through your Sailfish OS phone
+Comment[uk]=Здійснюйте та приймайте дзвінки через смартфон Sailfish OS
+Exec=eon-phone
+Icon=eon-phone
+Terminal=false
+Categories=Network;Telephony;Utility;
+Keywords=phone;call;dialer;sailfish;телефон;дзвінок;
+StartupNotify=true
+StartupWMClass=org.eonos.Phone

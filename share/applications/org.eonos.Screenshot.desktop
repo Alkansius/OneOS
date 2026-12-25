@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshot
+Name[uk]=Знімок екрана
+Comment=Capture screen or region to file and clipboard
+Comment[uk]=Зробити знімок екрана або області в буфер обміну
+Exec=eon-screenshot area
+Icon=applets-screenshooter
+Terminal=false
+Categories=Utility;Graphics;
+StartupNotify=false

@@ -1,0 +1,36 @@
+#!/bin/sh
+# EON-DE session lock trigger (used by Control Center Lock button, Super+L, and Super+Escape).
+# Locks the active labwc Wayland session via Gtk4SessionLock (ext-session-lock-v1).
+
+GREETER_BIN="/usr/libexec/eon-greeter"
+if [ "${EON_DE_DEV:-0}" = "1" ] && [ -x /workspace/greeter/eon-greeter ]; then
+    GREETER_BIN="/workspace/greeter/eon-greeter"
+elif [ ! -x "$GREETER_BIN" ] && [ -x /workspace/greeter/eon-greeter ]; then
+    GREETER_BIN="/workspace/greeter/eon-greeter"
+fi
+
+if [ "${EON_DE_DEV:-0}" != "1" ] && pgrep -u "$(id -u)" -f "${GREETER_BIN} --locker" >/dev/null 2>&1; then
+    pkill -USR1 -u "$(id -u)" -f "${GREETER_BIN} --locker" >/dev/null 2>&1 && exit 0
+fi
+
+LAYER_SHELL_LIB=""
+for _cand in /usr/lib/libgtk4-layer-shell.so.0 /usr/lib/libgtk4-layer-shell.so; do
+    if [ -r "$_cand" ]; then
+        LAYER_SHELL_LIB="$_cand"
+        break
+    fi
+done
+
+if [ -x "$GREETER_BIN" ] \
+   && [ -n "$LAYER_SHELL_LIB" ] \
+   && [ -r /usr/lib/girepository-1.0/Gtk4SessionLock-1.0.typelib ]; then
+    export GDK_BACKEND=wayland
+    unset GTK_THEME
+    export LD_PRELOAD="${LAYER_SHELL_LIB}${LD_PRELOAD:+:$LD_PRELOAD}"
+    if [ "${EON_DE_DEV:-0}" = "1" ]; then
+        exec "$GREETER_BIN" --lock-now --dev-lock
+    fi
+    exec "$GREETER_BIN" --lock-now
+fi
+
+exec loginctl lock-session

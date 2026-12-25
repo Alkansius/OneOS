@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=OneOS
+Comment=Minimalist Alpine Wayland OS (EON Frame + oneos-home)
+Exec=/usr/libexec/oneos-start
+TryExec=/usr/libexec/oneos-start
+Type=Application
+DesktopNames=OneOS;wlroots

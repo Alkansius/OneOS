@@ -1,0 +1,480 @@
+window.oneos-home-window {
+    background-color: #06090d;
+    font-family: "Inter", "DejaVu Sans", sans-serif;
+}
+
+.oneos-home-scrim {
+    background-image: linear-gradient(
+        to bottom,
+        rgba(4, 7, 11, 0.34) 0%,
+        rgba(4, 7, 11, 0.08) 22%,
+        rgba(4, 7, 11, 0.14) 75%,
+        rgba(4, 7, 11, 0.36) 100%
+    );
+}
+
+/* Desktop-only minimal top info strip (Layer::Background, never over fullscreen/split apps) */
+.oneos-top-strip {
+    padding: 12px 18px 4px 18px;
+}
+
+.oneos-clock-time {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    font-feature-settings: "tnum";
+    letter-spacing: -0.01em;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+}
+
+.oneos-clock-date {
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(226, 232, 240, 0.80);
+    font-feature-settings: "tnum";
+    margin-left: 8px;
+    text-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+}
+
+.oneos-layout-badge {
+    min-width: 26px;
+    min-height: 20px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    margin-right: 6px;
+}
+
+.oneos-status-icon {
+    color: rgba(241, 245, 249, 0.92);
+    -gtk-icon-style: symbolic;
+}
+
+.oneos-status-icon.is-muted {
+    color: rgba(148, 163, 184, 0.62);
+}
+
+/* Center desktop stage: 2 pinned EON OS frosted widget frames above scrollable 7-col app grid */
+.oneos-center-stage {
+    padding: 84px 32px 16px 32px;
+}
+
+.oneos-widgets-grid {
+    margin-bottom: 15px;
+}
+
+.oneos-widget-card {
+    min-height: 118px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background-color: rgba(16, 26, 34, 0.44);
+    background-image: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.08) 0%,
+        rgba(14, 22, 32, 0.18) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+}
+
+/* Left widget frame: EON OS radial system resource monitors */
+.oneos-res-row {
+    padding: 2px 2px;
+}
+
+.oneos-res-value {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f8fafc;
+    font-feature-settings: "tnum";
+    letter-spacing: -0.02em;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.oneos-res-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: rgba(241, 245, 249, 0.90);
+    letter-spacing: 0.04em;
+    margin-top: 2px;
+}
+
+.oneos-res-sub {
+    font-size: 9.5px;
+    font-weight: 500;
+    color: rgba(148, 163, 184, 0.88);
+    font-feature-settings: "tnum";
+}
+
+.oneos-home-scroll,
+.oneos-home-scroll > viewport {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+.oneos-home-grid {
+    padding: 15px 0 32px 0;
+}
+
+.oneos-home-empty {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(241, 245, 249, 0.78);
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+    padding: 24px 0;
+}
+
+flowboxchild,
+flowboxchild:hover,
+flowboxchild:active,
+flowboxchild:selected,
+flowboxchild:focus,
+flowboxchild:focus-visible {
+    padding: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+
+button.oneos-tile-btn,
+button.oneos-tile-btn:hover,
+button.oneos-tile-btn:active,
+button.oneos-tile-btn:focus,
+button.oneos-tile-btn:focus-visible {
+    padding: 2px 0;
+    border-radius: 18px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+
+/* Circular translucent icon well matching the mockup + EON OS dock circle style */
+.oneos-icon-circle {
+    min-width: 70px;
+    min-height: 70px;
+    border-radius: 999px;
+    background-color: rgba(16, 26, 34, 0.56);
+    background-image: none;
+    border: none;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26);
+    transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, opacity 140ms ease;
+}
+
+button.oneos-tile-btn:hover .oneos-icon-circle,
+button.oneos-tile-btn:focus-visible .oneos-icon-circle {
+    background-color: rgba(28, 42, 54, 0.76);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+    transform: scale(1.06);
+}
+
+button.oneos-tile-btn:active .oneos-icon-circle {
+    background-color: rgba(34, 52, 66, 0.86);
+    transform: scale(0.95);
+}
+
+button.oneos-tile-btn.is-running .oneos-icon-circle {
+    background-color: rgba(20, 34, 46, 0.70);
+}
+
+button.oneos-tile-btn.is-active .oneos-icon-circle {
+    background-color: rgba(24, 42, 56, 0.82);
+}
+
+button.oneos-tile-btn.is-minimized .oneos-icon-circle {
+    background-color: rgba(16, 26, 34, 0.62);
+}
+
+.oneos-pwa-dot {
+    min-width: 10px;
+    min-height: 10px;
+    margin-right: 7px;
+    margin-bottom: 7px;
+    border-radius: 999px;
+    background-color: @eon_accent;
+    border: 1.5px solid rgba(10, 15, 22, 0.92);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.oneos-app-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(241, 245, 249, 0.94);
+    text-shadow: 0 1px 5px rgba(0, 0, 0, 0.82), 0 0 2px rgba(0, 0, 0, 0.60);
+    transition: color 140ms ease;
+}
+
+button.oneos-tile-btn:hover .oneos-app-label,
+button.oneos-tile-btn:focus-visible .oneos-app-label {
+    color: #ffffff;
+}
+
+/* Type-to-search Spotlight pill (hidden by default so desktop stays clean like mockup) */
+entry.oneos-spotlight {
+    min-width: 300px;
+    min-height: 38px;
+    padding: 0 18px;
+    margin-bottom: 22px;
+    border-radius: 999px;
+    background-color: rgba(16, 22, 29, 0.84);
+    background-image: none;
+    border: 1px solid @eon_accent_hover;
+    color: #f8fafc;
+    font-size: 13px;
+    caret-color: @eon_accent;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+}
+
+entry.oneos-spotlight:focus-within {
+    background-color: rgba(18, 26, 35, 0.94);
+    border-color: @eon_accent_bright;
+}
+
+entry.oneos-spotlight placeholder {
+    color: rgba(203, 213, 225, 0.72);
+}
+
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar > range > trough > slider {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    min-width: 5px;
+}
+
+scrollbar > range > trough > slider:hover {
+    background-color: @eon_accent;
+}
+
+/* Right widget frame: Unified 4-state hero card (Call / MPRIS Media / Notification / Idle) */
+.oneos-hero-visual {
+    border-radius: 4px;
+    background-color: rgba(14, 22, 32, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.oneos-hero-icon-well {
+    background-color: rgba(16, 26, 36, 0.76);
+}
+
+.oneos-hero-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.oneos-hero-body {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: rgba(226, 232, 240, 0.86);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.oneos-hero-media-meta {
+    font-size: 13px;
+    font-weight: 500;
+    color: #f8fafc;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+button.eon-cc-media-raise {
+    min-width: 0;
+    min-height: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    border-radius: 4px;
+    box-shadow: none;
+}
+
+button.eon-cc-media-raise:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.eon-cc-media-fallback {
+    color: @eon_accent_bright;
+    -gtk-icon-style: symbolic;
+}
+
+button.oneos-call-pill {
+    min-width: 96px;
+    min-height: 28px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: none;
+    background-image: none;
+    box-shadow: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #ffffff;
+    transition: filter 120ms ease, transform 120ms ease;
+}
+
+button.oneos-call-pill:hover {
+    filter: brightness(1.12);
+}
+
+button.oneos-call-pill:active {
+    transform: scale(0.96);
+}
+
+button.oneos-call-pill-accept {
+    background-color: #38b29b;
+}
+
+button.oneos-call-pill-decline {
+    background-color: #bf4b4b;
+}
+
+button.oneos-hero-ring-btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    margin: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    background-image: none;
+    border: 1.5px solid rgba(255, 255, 255, 0.88);
+    color: #f8fafc;
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+button.oneos-hero-ring-btn.is-primary {
+    min-width: 40px;
+    min-height: 40px;
+    border-width: 1.8px;
+    border-color: #ffffff;
+}
+
+button.oneos-hero-ring-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: #ffffff;
+    color: #ffffff;
+}
+
+button.oneos-hero-ring-btn.is-active {
+    border-color: @eon_accent_bright;
+    color: @eon_accent_bright;
+    background-color: @eon_accent_muted;
+}
+
+.oneos-hero-corner-bar {
+    margin: -4px -4px 0 0;
+}
+
+.oneos-hero-counter {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: rgba(226, 232, 240, 0.72);
+    font-feature-settings: "tnum";
+    padding: 0 2px;
+}
+
+button.oneos-hero-corner-btn {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(10, 16, 24, 0.42);
+    background-image: none;
+    border: none;
+    color: rgba(226, 232, 240, 0.72);
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+}
+
+button.oneos-hero-corner-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.oneos-weather-temp {
+    font-size: 22px;
+    font-weight: 700;
+    color: #ffffff;
+    font-feature-settings: "tnum";
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+.oneos-weather-city {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: rgba(226, 232, 240, 0.85);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Split-screen app picker (shown on empty half after Super+Left / Super+Right) */
+.oneos-center-stage.is-split-picker {
+    padding: 24px 28px 16px 28px;
+    background-color: rgba(6, 10, 16, 0.34);
+}
+
+.oneos-center-stage.is-split-right {
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.oneos-center-stage.is-split-left {
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.oneos-split-header {
+    margin-bottom: 12px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background-color: rgba(16, 26, 34, 0.56);
+    background-image: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.08) 0%,
+        rgba(14, 22, 32, 0.18) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.oneos-split-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f8fafc;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.oneos-split-sub {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: rgba(203, 213, 225, 0.80);
+}
+
+button.oneos-split-search-btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.08);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #f8fafc;
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button.oneos-split-search-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: @eon_accent;
+}
