@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 OVERRIDES = {
-    "thunar.desktop": ("Files", "Файли", "Browse and organize files"),
     "org.gnome.Ptyxis.desktop": ("Terminal", "Термінал", "Command line terminal"),
     "org.gnome.Nautilus.desktop": ("Files", "Файли", "Browse and organize files"),
     "chromium.desktop": ("Browser", "Браузер", "Browse the web"),
@@ -30,6 +29,23 @@ ICON_OVERRIDES = {
 }
 
 HIDDEN_APPS = (
+    "org.gnome.FileRoller.desktop",
+    "org.gnome.Snapshot.desktop",
+    "org.gnome.baobab.desktop",
+    "org.gnome.DiskUtility.desktop",
+    "org.gnome.TextEditor.desktop",
+    "org.gnome.Settings.desktop",
+    "org.eonos.Screenshot.desktop",
+    "org.eonos.Phone.desktop",
+    "thunar.desktop",
+    "thunar-bulk-rename.desktop",
+    "thunar-settings.desktop",
+    "thunar-volman-settings.desktop",
+    "foot.desktop",
+    "foot-server.desktop",
+    "footclient.desktop",
+    "com.gabm.satty.desktop",
+    "satty.desktop",
     "org.freedesktop.IBus.Setup.desktop",
     "nm-connection-editor.desktop",
     "org.freedesktop.MalcontentControl.desktop",

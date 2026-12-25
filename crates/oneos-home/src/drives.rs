@@ -1,7 +1,7 @@
 //! Frosted-glass External Drives popover anchored beneath the top-right drives icon on OneOS Home.
 //! Detects removable / USB / MMC / FireWire disks via `lsblk -J -b` in a background thread
-//! and provides one-click Mount, Open in Thunar, Safe Eject (`udisksctl unmount` + `power-off`),
-//! plus quick links to Disks (`gnome-disks`) and Files (`thunar`).
+//! and provides one-click Mount, Open in Nautilus, Safe Eject (`udisksctl unmount` + `power-off`),
+//! plus quick links to Disks (`gnome-disks`) and Files (`nautilus`).
 
 use std::cell::RefCell;
 use std::process::{Command, Stdio};
@@ -327,7 +327,7 @@ impl DrivesMenuBox {
         let files_btn = make_footer_btn(
             "system-file-manager-symbolic",
             if uk { "Файли" } else { "Files" },
-            "thunar",
+            "nautilus",
         );
 
         let footer = gtk4::Box::new(Orientation::Horizontal, 6);
@@ -503,7 +503,7 @@ impl DrivesMenuBox {
                 let rev_o = self.revealer.clone();
                 open_btn.connect_clicked(move |_| {
                     rev_o.set_reveal_child(false);
-                    spawn_detached("thunar", &[mp_c.as_str()]);
+                    spawn_detached("nautilus", &[mp_c.as_str()]);
                 });
                 actions.append(&open_btn);
 

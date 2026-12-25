@@ -53,7 +53,7 @@ RUN apk update && apk add --no-cache \
     font-jetbrains-mono \
     ca-certificates \
     dbus-x11 \
-    foot \
+    ptyxis \
     gnome-text-editor \
     gnome-calendar \
     gnome-clocks \
@@ -69,10 +69,7 @@ RUN apk update && apk add --no-cache \
     gst-plugins-bad \
     gst-plugins-ugly \
     gst-libav \
-    thunar \
-    thunar-volman \
-    thunar-archive-plugin \
-    tumbler \
+    nautilus \
     file-roller \
     gvfs \
     gvfs-fuse \

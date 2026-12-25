@@ -76,7 +76,7 @@
       <action name="Execute" command="ptyxis" />
     </keybind>
     <keybind key="W-e">
-      <action name="Execute" command="thunar" />
+      <action name="Execute" command="nautilus" />
     </keybind>
     <keybind key="W-b">
       <action name="Execute" command="chromium" />

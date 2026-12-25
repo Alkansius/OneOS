@@ -13,7 +13,7 @@ Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EON
 - **Flatpak-Only User Apps:** Flathub preconfigured system-wide with Software (`gnome-software` + `gnome-software-plugin-flatpak`). `/sbin/apk` is locked to `0700 root:root`, `doas` denies `:wheel` access to `apk`, and `/usr/local/bin/apk` guides users to Flatpak.
 - **Icons:** **Fluent icon pack only** (`Fluent-dark`).
 - **Stock Apps (matching EON OS + lightweight core):**
-  - **Chromium** (browser, native Wayland + VA-API), **Thunar** (file manager, Obsidian+Cyan styled), **Foot** (terminal)
+  - **Chromium** (browser, native Wayland + VA-API), **Nautilus** (file manager), **Ptyxis** (terminal)
   - **EON Music** (`eon-music` / Amberol fork), **Showtime** (Videos), **Loupe** (Photos), **Papers** (Documents), **Snapshot** (Camera), **Satty** (Screenshot annotation)
   - **Text Editor**, **Calendar**, **Clocks**, **Disks**, **Disk Usage**, **Archives**, **EON Settings**, **EON Phone**, **EON Connect** (optional), and **Software** (Flatpak Store)
 - **Weather Widget (`crates/oneos-home/src/weather.rs`):** Default fallback inside the right frosted desktop frame when there are no active notifications or MPRIS playback (free keyless Open-Meteo API + IP geolocation). Override location via `~/.config/oneos/weather.conf`:
@@ -32,8 +32,8 @@ Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EON
 | `Super + Left` / `Super + Right` | 2-way Split Screen (Left / Right) |
 | `Super + 1` / `2` / `3` / `4` | 4-way Split Screen (TL / TR / BL / BR) |
 | `Alt + Tab` / `Alt + Shift + Tab` | Switch windows (thumbnail OSD) |
-| `Super + Return` | Open Foot terminal |
-| `Super + E` | Open Thunar file manager |
+| `Super + Return` | Open Ptyxis terminal |
+| `Super + E` | Open Nautilus file manager |
 | `Super + B` | Open Chromium browser |
 | `Super + Q` | Close focused window |
 | `Super + Down` | Minimize focused window |

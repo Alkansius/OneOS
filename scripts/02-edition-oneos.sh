@@ -3,7 +3,7 @@
 #   - EON Frame (patched labwc 0.20.3) — Fullscreen + 2-way/4-way split screen ONLY, zero floating windows
 #   - oneos-home (Rust/GTK4/gtk4-layer-shell) — iPhone-style desktop app grid, Spotlight search & wallpaper
 #   - ZERO panels, ZERO docks, ZERO status bars (Ubuntu Frame visual purity)
-#   - Stock apps: Chromium, Thunar (styled Obsidian+Cyan), Ptyxis (Terminal), EON Settings, Software (Flatpak)
+#   - Stock apps: Chromium, Nautilus (Files), Ptyxis (Terminal), EON Settings, Software (Flatpak)
 #   - Flatpak-only user apps: /sbin/apk locked to 0700 root:root, doas denies :wheel apk, guard wrapper
 
 set -euo pipefail
@@ -38,13 +38,13 @@ del_rc_service() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Chromium, Thunar, Ptyxis & Flatpak
+# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Chromium, Nautilus, Ptyxis & Flatpak
 # ---------------------------------------------------------------------------
-step "02.1: Installing OneOS runtime dependencies, Chromium, Thunar, Ptyxis, and Flatpak Store"
+step "02.1: Installing OneOS runtime dependencies, Chromium, Nautilus, Ptyxis, and Flatpak Store"
 
 for old_pkg in \
     gdm gdm-openrc gnome-shell gnome-session gnome-control-center \
-    nautilus foot epiphany \
+    thunar thunar-volman thunar-archive-plugin tumbler foot epiphany \
     cosmic-session cosmic-greeter cosmic-greeter-openrc cosmic-comp \
     seatd seatd-openrc; do
     if chroot_exec apk info -e "$old_pkg" >/dev/null 2>&1; then
@@ -100,10 +100,7 @@ chroot_exec apk add --no-cache \
     libva-intel-driver \
     mesa-va-gallium \
     ffmpeg-libs \
-    thunar \
-    thunar-volman \
-    thunar-archive-plugin \
-    tumbler \
+    nautilus \
     file-roller \
     gvfs \
     gvfs-fuse \
@@ -296,8 +293,6 @@ seed_oneos_config() {
         "${cfg_root}/labwc" \
         "${cfg_root}/gtk-3.0" \
         "${cfg_root}/gtk-4.0" \
-        "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml" \
-        "${cfg_root}/Thunar" \
         "${cfg_root}/org.gnome.Ptyxis" \
         "${cfg_root}/xdg-desktop-portal" \
         "${cfg_root}/eon-de"
@@ -310,11 +305,6 @@ seed_oneos_config() {
     install -m 0644 "${PROJECT_DIR}/config/gtk-4.0/settings.ini" "${cfg_root}/gtk-4.0/settings.ini"
     install -m 0644 "${PROJECT_DIR}/config/gtk-4.0/gtk.css" "${cfg_root}/gtk-4.0/gtk.css"
     install -m 0644 "${PROJECT_DIR}/config/gtk-4.0/accent.css" "${cfg_root}/gtk-4.0/accent.css"
-    install -m 0644 "${PROJECT_DIR}/config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml" \
-        "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml/thunar.xml"
-    install -m 0644 "${PROJECT_DIR}/config/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml" \
-        "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml"
-    install -m 0644 "${PROJECT_DIR}/config/Thunar/uca.xml" "${cfg_root}/Thunar/uca.xml"
     if [ -f "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" ]; then
         install -m 0644 "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" \
             "${cfg_root}/org.gnome.Ptyxis/session.gvariant"

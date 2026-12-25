@@ -30,6 +30,7 @@ fi
 
 if [ -f /workspace/scripts/debrand-apps.py ] && command -v python3 >/dev/null 2>&1; then
     mkdir -p /workspace/build/share/applications
+    rm -f /workspace/build/share/applications/*.desktop
     python3 /workspace/scripts/debrand-apps.py /usr/share/applications /workspace/build/share/applications >/dev/null 2>&1 || true
 fi
 
@@ -43,6 +44,13 @@ export XDG_CONFIG_HOME="/workspace/config"
 export XDG_DATA_DIRS="/var/lib/flatpak/exports/share:/workspace/share:/workspace/build/share:/usr/local/share:/usr/share"
 unset GTK_THEME
 export MOZ_ENABLE_WAYLAND=1
+if [ -z "${TZ:-}" ]; then
+    if [ -f /usr/share/zoneinfo/Europe/Kyiv ]; then
+        export TZ="Europe/Kyiv"
+    else
+        export TZ="EET-2EEST,M3.5.0/3,M10.5.0/4"
+    fi
+fi
 export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us,ua}"
 export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-grp:win_space_toggle}"
 export WLR_BACKENDS="${WLR_BACKENDS:-wayland}"
