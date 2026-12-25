@@ -504,7 +504,7 @@ fun layout_logo()
 
     if (cur_w != last_w || cur_h != last_h || cur_x != last_x || cur_y != last_y)
     {
-        # Logo.png is a full-screen 1863x1080 black canvas with centered logo; scale proportionally to fit.
+        # Logo.png is a full-screen 16:9 black canvas with centered ONE logo; scale proportionally to fit.
         scale_w = cur_w / raw_w;
         scale_h = cur_h / raw_h;
         if (scale_w < scale_h)
