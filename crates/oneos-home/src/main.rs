@@ -8,9 +8,11 @@
 //!
 //! Runs solely on `Layer::Background` with `exclusive_zone(0)` — never covers fullscreen/split apps.
 
+mod drives;
 mod mpris;
 mod notif_dbus;
 mod pills;
+mod power_menu;
 mod resources;
 mod right_frame;
 mod ring;
@@ -41,7 +43,9 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
+use drives::DrivesMenuBox;
 use pills::QuickPillsBox;
+use power_menu::PowerMenuBox;
 use resources::ResourceWidgetBox;
 use right_frame::RightFrameBox;
 use ring::{HOME_RING_SIZE, HomeRingKind, HomeRingOverlay, TileMask};
@@ -92,9 +96,11 @@ struct TopStrip {
     layout_label: Label,
     net_icon: Image,
     bt_icon: Image,
+    drives_btn: Button,
     vol_icon: Image,
     vol_btn: Button,
     bat_icon: Image,
+    power_btn: Button,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,9 +154,11 @@ struct HomeGrid {
     resources: ResourceWidgetBox,
     right_frame: RightFrameBox,
     quick_pills: QuickPillsBox,
+    drives_menu: DrivesMenuBox,
+    power_menu: PowerMenuBox,
     top_strip_box: gtk4::Box,
     widgets_grid: Grid,
-    split_header: gtk4::Box,
+    split_header_revealer: Revealer,
     stage: gtk4::Box,
     split_row: gtk4::Box,
     split_spacer_left: gtk4::Box,
@@ -945,6 +953,15 @@ fn build_top_strip() -> TopStrip {
 
     let net_icon = make_icon("network-wireless-offline-symbolic");
     let bt_icon = make_icon("bluetooth-disabled-symbolic");
+    let drives_icon = make_icon("drive-removable-media-usb-symbolic");
+    let drives_btn = Button::builder()
+        .child(&drives_icon)
+        .tooltip_text("External Drives")
+        .has_frame(false)
+        .valign(Align::Center)
+        .build();
+    drives_btn.add_css_class("oneos-status-btn");
+    drives_btn.add_css_class("oneos-drives-btn");
     let vol_icon = make_icon("audio-volume-high-symbolic");
     let vol_btn = Button::builder()
         .child(&vol_icon)
@@ -954,6 +971,15 @@ fn build_top_strip() -> TopStrip {
         .build();
     vol_btn.add_css_class("oneos-status-btn");
     let bat_icon = make_icon("battery-full-symbolic");
+    let power_icon = make_icon("system-shutdown-symbolic");
+    let power_btn = Button::builder()
+        .child(&power_icon)
+        .tooltip_text("Power")
+        .has_frame(false)
+        .valign(Align::Center)
+        .build();
+    power_btn.add_css_class("oneos-status-btn");
+    power_btn.add_css_class("oneos-power-btn");
 
     let right = gtk4::Box::new(Orientation::Horizontal, 10);
     right.set_halign(Align::End);
@@ -962,8 +988,10 @@ fn build_top_strip() -> TopStrip {
     right.append(&layout_label);
     right.append(&net_icon);
     right.append(&bt_icon);
+    right.append(&drives_btn);
     right.append(&vol_btn);
     right.append(&bat_icon);
+    right.append(&power_btn);
 
     let container = gtk4::Box::new(Orientation::Horizontal, 12);
     container.add_css_class("oneos-top-strip");
@@ -978,9 +1006,11 @@ fn build_top_strip() -> TopStrip {
         layout_label,
         net_icon,
         bt_icon,
+        drives_btn,
         vol_icon,
         vol_btn,
         bat_icon,
+        power_btn,
     };
     strip.apply(&TelemetrySnapshot::collect());
     strip
@@ -1119,6 +1149,8 @@ impl HomeGrid {
         let latest_wins = Rc::new(RefCell::new(Vec::new()));
         let right_frame = RightFrameBox::new(tracker.clone(), Rc::clone(&latest_wins));
         let quick_pills = QuickPillsBox::new();
+        let drives_menu = DrivesMenuBox::new();
+        let power_menu = PowerMenuBox::new();
 
         // 3:4 pinned frosted EON OS widget frames aligned with the 7-column app grid
         let widgets_grid = Grid::new();
@@ -1165,9 +1197,16 @@ impl HomeGrid {
         let split_header = gtk4::Box::new(Orientation::Horizontal, 12);
         split_header.add_css_class("oneos-split-header");
         split_header.set_hexpand(true);
-        split_header.set_visible(false);
         split_header.append(&split_titles);
         split_header.append(&split_search_btn);
+
+        let split_header_revealer = Revealer::builder()
+            .transition_type(RevealerTransitionType::SlideDown)
+            .transition_duration(220)
+            .reveal_child(false)
+            .hexpand(true)
+            .child(&split_header)
+            .build();
 
         let stage = gtk4::Box::new(Orientation::Vertical, 0);
         stage.add_css_class("oneos-center-stage");
@@ -1176,7 +1215,7 @@ impl HomeGrid {
         stage.set_valign(Align::Fill);
         stage.set_vexpand(true);
         stage.append(&widgets_grid);
-        stage.append(&split_header);
+        stage.append(&split_header_revealer);
         stage.append(&scroller);
         stage.append(&search_revealer);
 
@@ -1214,9 +1253,11 @@ impl HomeGrid {
             resources,
             right_frame,
             quick_pills,
+            drives_menu,
+            power_menu,
             top_strip_box: top_strip.container.clone(),
             widgets_grid,
-            split_header,
+            split_header_revealer,
             stage,
             split_row,
             split_spacer_left,
@@ -1232,31 +1273,65 @@ impl HomeGrid {
             g_split_search.reveal_search(None);
         });
 
-        let pills_toggle = grid.quick_pills.clone();
+        let pills_t = grid.quick_pills.clone();
+        let drives_t1 = grid.drives_menu.clone();
+        let power_t1 = grid.power_menu.clone();
         let vol_btn_for_click = top_strip.vol_btn.clone();
         top_strip.vol_btn.connect_clicked(move |_| {
-            pills_toggle.toggle();
+            drives_t1.set_revealed(false);
+            power_t1.set_revealed(false);
+            pills_t.toggle();
         });
 
-        // Close revealed Volume/Brightness pills on Escape
-        let win_esc_pills = EventControllerKey::new();
+        let drives_t = grid.drives_menu.clone();
+        let pills_t2 = grid.quick_pills.clone();
+        let power_t2 = grid.power_menu.clone();
+        let drives_btn_for_click = top_strip.drives_btn.clone();
+        top_strip.drives_btn.connect_clicked(move |_| {
+            pills_t2.set_revealed(false);
+            power_t2.set_revealed(false);
+            drives_t.toggle();
+        });
+
+        let power_t = grid.power_menu.clone();
+        let pills_t3 = grid.quick_pills.clone();
+        let drives_t3 = grid.drives_menu.clone();
+        let power_btn_for_click = top_strip.power_btn.clone();
+        top_strip.power_btn.connect_clicked(move |_| {
+            pills_t3.set_revealed(false);
+            drives_t3.set_revealed(false);
+            power_t.toggle();
+        });
+
+        // Close revealed popovers (Volume/Brightness, External Drives, Power Menu) on Escape
+        let win_esc_pop = EventControllerKey::new();
         let pills_esc = grid.quick_pills.clone();
-        win_esc_pills.connect_key_pressed(move |_, key, _, _| {
-            if key == Key::Escape && pills_esc.is_revealed() {
+        let drives_esc = grid.drives_menu.clone();
+        let power_esc = grid.power_menu.clone();
+        win_esc_pop.connect_key_pressed(move |_, key, _, _| {
+            if key == Key::Escape
+                && (pills_esc.is_revealed() || drives_esc.is_revealed() || power_esc.is_revealed())
+            {
                 pills_esc.set_revealed(false);
+                drives_esc.set_revealed(false);
+                power_esc.set_revealed(false);
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
-        window.add_controller(win_esc_pills);
+        window.add_controller(win_esc_pop);
 
-        // Dismiss Volume/Brightness pills when clicking anywhere outside them and the status icon
+        // Dismiss top-right popovers when clicking anywhere outside them and their trigger buttons
         let dismiss_click = GestureClick::new();
         dismiss_click.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let pills_out = grid.quick_pills.clone();
+        let drives_out = grid.drives_menu.clone();
+        let power_out = grid.power_menu.clone();
         let win_out = window.clone();
         dismiss_click.connect_pressed(move |_, _, x, y| {
-            if !pills_out.is_revealed() {
+            let any_open =
+                pills_out.is_revealed() || drives_out.is_revealed() || power_out.is_revealed();
+            if !any_open {
                 return;
             }
             let in_widget = |w: &gtk4::Widget| {
@@ -1269,8 +1344,18 @@ impl HomeGrid {
             };
             let pills_w: gtk4::Widget = pills_out.widget().clone().upcast();
             let vol_w: gtk4::Widget = vol_btn_for_click.clone().upcast();
-            if !in_widget(&pills_w) && !in_widget(&vol_w) {
+            if pills_out.is_revealed() && !in_widget(&pills_w) && !in_widget(&vol_w) {
                 pills_out.set_revealed(false);
+            }
+            let drives_w: gtk4::Widget = drives_out.widget().clone().upcast();
+            let dbtn_w: gtk4::Widget = drives_btn_for_click.clone().upcast();
+            if drives_out.is_revealed() && !in_widget(&drives_w) && !in_widget(&dbtn_w) {
+                drives_out.set_revealed(false);
+            }
+            let power_w: gtk4::Widget = power_out.widget().clone().upcast();
+            let pbtn_w: gtk4::Widget = power_btn_for_click.clone().upcast();
+            if power_out.is_revealed() && !in_widget(&power_w) && !in_widget(&pbtn_w) {
+                power_out.set_revealed(false);
             }
         });
         window.add_controller(dismiss_click);
@@ -1422,8 +1507,11 @@ impl HomeGrid {
             SplitPickerSide::None => {
                 self.top_strip_box.set_visible(true);
                 self.quick_pills.set_visible(true);
+                self.drives_menu.set_visible(true);
+                self.power_menu.set_visible(true);
                 self.widgets_grid.set_visible(true);
-                self.split_header.set_visible(false);
+                self.split_header_revealer.set_reveal_child(false);
+                self.stage.remove_css_class("is-split-entering");
                 self.split_spacer_left.set_visible(false);
                 self.split_spacer_right.set_visible(false);
                 self.split_row.set_homogeneous(false);
@@ -1441,14 +1529,16 @@ impl HomeGrid {
             SplitPickerSide::Left | SplitPickerSide::Right => {
                 self.top_strip_box.set_visible(false);
                 self.quick_pills.set_visible(false);
+                self.drives_menu.set_visible(false);
+                self.power_menu.set_visible(false);
                 self.widgets_grid.set_visible(false);
-                self.split_header.set_visible(true);
                 self.split_spacer_left.set_visible(next == SplitPickerSide::Right);
                 self.split_spacer_right.set_visible(next == SplitPickerSide::Left);
                 self.split_row.set_homogeneous(true);
                 self.stage.set_size_request(-1, -1);
                 self.stage.set_halign(Align::Fill);
                 self.stage.add_css_class("is-split-picker");
+                self.stage.add_css_class("is-split-entering");
                 self.stage.add_css_class(if next == SplitPickerSide::Right {
                     "is-split-right"
                 } else {
@@ -1459,6 +1549,11 @@ impl HomeGrid {
                 self.flow.set_column_spacing(12);
                 self.flow.set_row_spacing(18);
                 self.scroller.vadjustment().set_value(0.0);
+                self.split_header_revealer.set_reveal_child(true);
+                let stage_anim = self.stage.clone();
+                glib::timeout_add_local_once(Duration::from_millis(24), move || {
+                    stage_anim.remove_css_class("is-split-entering");
+                });
             }
         }
     }
@@ -1552,7 +1647,13 @@ impl HomeGrid {
         let name_click = name.to_string();
         let desktop_click = desktop_id.clone();
         let wm_click = wm_class.clone();
+        let btn_anim = btn.clone();
         btn.connect_clicked(move |_| {
+            btn_anim.add_css_class("is-launching");
+            let b_rem = btn_anim.clone();
+            glib::timeout_add_local_once(Duration::from_millis(240), move || {
+                b_rem.remove_css_class("is-launching");
+            });
             g_click.activate_or_launch(&desktop_click, &wm_click, &target_click, &name_click);
         });
 
@@ -1881,6 +1982,8 @@ impl HomeGrid {
         overlay.set_vexpand(true);
         overlay.set_child(Some(&root));
         overlay.add_overlay(self.quick_pills.widget());
+        overlay.add_overlay(self.drives_menu.widget());
+        overlay.add_overlay(self.power_menu.widget());
         overlay
     }
 }
@@ -2089,6 +2192,18 @@ fn build_ui(app: &adw::Application) {
 
         // Live Notifications D-Bus server & EON OS MPRIS media player in the right frame
         grid.right_frame.start_services();
+
+        // Live external drives watcher (highlights the top-strip Drives icon when USB/external disks are attached)
+        let drives_btn_state = strip.drives_btn.clone();
+        grid.drives_menu.start_polling(move |count| {
+            if count > 0 {
+                drives_btn_state.add_css_class("has-drives");
+                drives_btn_state.set_tooltip_text(Some(&format!("External Drives ({count})")));
+            } else {
+                drives_btn_state.remove_css_class("has-drives");
+                drives_btn_state.set_tooltip_text(Some("External Drives"));
+            }
+        });
 
         // Initial telemetry sync + 2s live update for top strip & vertical Volume/Brightness pills
         let initial_snap = TelemetrySnapshot::collect();

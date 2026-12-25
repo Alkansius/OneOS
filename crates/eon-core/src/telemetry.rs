@@ -307,6 +307,38 @@ pub fn run_power_reboot() {
     spawn_detached("loginctl", &["reboot"]);
 }
 
+pub fn run_power_suspend() {
+    spawn_detached("loginctl", &["suspend"]);
+}
+
+pub fn run_power_logout() {
+    if std::process::Command::new("eon-frame")
+        .arg("--exit")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return;
+    }
+    if std::process::Command::new("labwc")
+        .arg("--exit")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return;
+    }
+    if let Ok(sid) = std::env::var("XDG_SESSION_ID")
+        && !sid.trim().is_empty()
+    {
+        spawn_detached("loginctl", &["terminate-session", sid.trim()]);
+    }
+}
+
 pub fn run_power_lock() {
     for cand in [
         "/workspace/scripts/eon-lock-screen",

@@ -114,9 +114,17 @@ chroot_exec apk add --no-cache \
     udisks2 \
     udiskie \
     ntfs-3g \
+    ntfs-3g-progs \
     exfatprogs \
     dosfstools \
     e2fsprogs \
+    e2fsprogs-extra \
+    btrfs-progs \
+    xfsprogs \
+    cryptsetup \
+    gptfdisk \
+    smartmontools \
+    fuse3 \
     ptyxis \
     gnome-text-editor \
     gnome-calendar \
@@ -304,6 +312,8 @@ seed_oneos_config() {
     install -m 0644 "${PROJECT_DIR}/config/gtk-4.0/accent.css" "${cfg_root}/gtk-4.0/accent.css"
     install -m 0644 "${PROJECT_DIR}/config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml" \
         "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml/thunar.xml"
+    install -m 0644 "${PROJECT_DIR}/config/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml" \
+        "${cfg_root}/xfce4/xfconf/xfce-perchannel-xml/thunar-volman.xml"
     install -m 0644 "${PROJECT_DIR}/config/Thunar/uca.xml" "${cfg_root}/Thunar/uca.xml"
     if [ -f "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" ]; then
         install -m 0644 "${PROJECT_DIR}/config/org.gnome.Ptyxis/session.gvariant" \

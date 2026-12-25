@@ -42,10 +42,10 @@ index 9c61747..2b0a70a 100644
  void ssd_update_geometry(struct ssd *ssd);
  void ssd_destroy(struct ssd *ssd);
 diff --git a/include/view.h b/include/view.h
-index 3dabf3b..e47c809 100644
+index 3dabf3b..3ef24b4 100644
 --- a/include/view.h
 +++ b/include/view.h
-@@ -173,6 +173,16 @@ struct view {
+@@ -173,6 +173,31 @@ struct view {
  	struct wlr_surface *surface;
  	struct wlr_scene_tree *scene_tree;
  	struct wlr_scene_tree *content_tree; /* may be NULL for unmapped view */
@@ -54,15 +54,30 @@ index 3dabf3b..e47c809 100644
 +		bool active;
 +		struct wl_event_source *timer;
 +		uint64_t start_ms;
++		uint64_t duration_ms;
 +		float progress;
 +		float scale_x;
 +		float scale_y;
 +		float alpha;
++		bool from_icon;
++		float start_cx;
++		float start_cy;
++		float start_scale;
++		float slide_dx;
 +	} open_anim;
++	struct {
++		bool active;
++		struct wl_event_source *timer;
++		uint64_t start_ms;
++		uint64_t duration_ms;
++		struct wlr_box from_box;
++		struct wlr_box to_box;
++		struct wlr_box vis_box;
++	} morph_anim;
  
  	/* These are never NULL and an empty string is set instead. */
  	char *title;
-@@ -631,6 +641,16 @@ void view_adjust_size(struct view *view, int *w, int *h);
+@@ -631,6 +656,19 @@ void view_adjust_size(struct view *view, int *w, int *h);
  void view_evacuate_region(struct view *view);
  void view_on_output_destroy(struct view *view);
  void view_update_visibility(struct view *view);
@@ -71,6 +86,9 @@ index 3dabf3b..e47c809 100644
 +void view_reload_ambience_blur(void);
 +void view_start_open_anim(struct view *view);
 +void view_stop_open_anim(struct view *view);
++void view_start_morph_anim(struct view *view, struct wlr_box from_box,
++	struct wlr_box to_box);
++void view_stop_morph_anim(struct view *view);
 +void view_start_close_anim(struct view *view);
 +void view_start_minimize_anim(struct view *view);
 +void eon_write_tiled_state(void);
@@ -1234,7 +1252,7 @@ index 6eb123a..17ae1e4 100644
  		font_height(&rc.font_inactivewindow));
  	if (h < theme->window_button_height) {
 diff --git a/src/view-impl-common.c b/src/view-impl-common.c
-index 092ca55..d7d75a9 100644
+index 092ca55..8c3687e 100644
 --- a/src/view-impl-common.c
 +++ b/src/view-impl-common.c
 @@ -10,6 +10,7 @@ void
@@ -1257,19 +1275,20 @@ index 092ca55..d7d75a9 100644
  
  	/*
  	 * Create foreign-toplevel handle, respecting skipTaskbar rules.
-@@ -44,7 +50,10 @@ view_impl_map(struct view *view)
+@@ -44,7 +50,11 @@ view_impl_map(struct view *view)
  void
  view_impl_unmap(struct view *view)
  {
 +	view_start_close_anim(view);
 +	view_stop_open_anim(view);
++	view_stop_morph_anim(view);
  	view_update_visibility(view);
 +	eon_write_tiled_state();
  
  	/*
  	 * When exiting an xwayland application with multiple views
 diff --git a/src/view.c b/src/view.c
-index f24a9b9..beed422 100644
+index f24a9b9..9ae42c0 100644
 --- a/src/view.c
 +++ b/src/view.c
 @@ -1,7 +1,20 @@
@@ -1293,7 +1312,7 @@ index f24a9b9..beed422 100644
  #include <wlr/types/wlr_cursor.h>
  #include <wlr/types/wlr_keyboard_group.h>
  #include <wlr/types/wlr_output_layout.h>
-@@ -463,11 +476,865 @@ view_discover_output(struct view *view, struct wlr_box *geometry)
+@@ -463,11 +476,1103 @@ view_discover_output(struct view *view, struct wlr_box *geometry)
  	return false;
  }
  
@@ -1500,13 +1519,23 @@ index f24a9b9..beed422 100644
 +}
 +
 +/*
-+ * EON-DE: subtle centered scale-up + fade-in open animation (60 FPS).
-+ *   Open  (200 ms): cubic ease-out 93% -> 100% uniform scale with smooth fade-in.
-+ *   Close (165 ms): cubic ease-out 100% -> 94% uniform scale with smooth fade-out.
++ * EON-DE / OneOS: 120Hz smooth window transition engine.
++ *   Open  (220-270 ms): quartic ease-out spring from app icon (or split glide).
++ *   Morph (340 ms): shrink dip (~86%) -> glide -> expand into split-screen / maximized rect.
++ *   Close (165 ms): cubic ease-out scale-down + fade-out.
++ *   Minimize (250 ms): quartic ease-out shrink into desktop icon.
 + */
-+#define EON_OPEN_ANIM_MS 200
-+#define EON_OPEN_ANIM_TICK_MS 16
-+#define EON_OPEN_START_SCALE 0.93f
++#ifndef M_PI
++#define M_PI 3.14159265358979323846
++#endif
++#define EON_OPEN_ANIM_MS 220
++#define EON_OPEN_ANIM_TICK_MS 8
++#define EON_OPEN_START_SCALE 0.88f
++#define EON_MORPH_ANIM_MS 340
++#define EON_MORPH_DIP_DEPTH 0.14f
++
++static bool oneos_lookup_icon_target(struct view *view, float *out_x, float *out_y);
++static void view_apply_morph_anim_state(struct view *view, float t);
 +
 +static uint64_t
 +eon_monotonic_ms(void)
@@ -1566,18 +1595,27 @@ index f24a9b9..beed422 100644
 +		return;
 +	}
 +	float t = view->open_anim.progress;
++	if (t < 0.0f) {
++		t = 0.0f;
++	} else if (t > 1.0f) {
++		t = 1.0f;
++	}
 +	int w = view->current.width > 0 ? view->current.width : view->pending.width;
 +	int h = view->current.height > 0 ? view->current.height : view->pending.height;
 +	int bx = view->current.width > 0 ? view->current.x : view->pending.x;
-+	int by = view->current.height > 0 ? view->current.y : view->pending.y;
++	int by = view->current.width > 0 ? view->current.y : view->pending.y;
 +	if (w <= 0 || h <= 0) {
 +		return;
 +	}
 +
 +	float inv = 1.0f - t;
-+	float ease = 1.0f - inv * inv * inv;
-+	float scale = EON_OPEN_START_SCALE + (1.0f - EON_OPEN_START_SCALE) * ease;
-+	float win_alpha = 1.0f - inv * inv;
++	float ease = 1.0f - inv * inv * inv * inv;
++	float start_scale = view->open_anim.start_scale > 0.0f
++		? view->open_anim.start_scale : EON_OPEN_START_SCALE;
++	float scale = start_scale + (1.0f - start_scale) * ease;
++	float at = fminf(t / 0.45f, 1.0f);
++	float ainv = 1.0f - at;
++	float win_alpha = 1.0f - ainv * ainv;
 +
 +	view->open_anim.scale_x = scale;
 +	view->open_anim.scale_y = scale;
@@ -1591,10 +1629,20 @@ index f24a9b9..beed422 100644
 +	if (sh < 2) {
 +		sh = 2;
 +	}
-+	int ox = (w - sw) / 2;
-+	int oy = (h - sh) / 2;
++	float tcx = (float)bx + (float)w * 0.5f;
++	float tcy = (float)by + (float)h * 0.5f;
++	float cx, cy;
++	if (view->open_anim.from_icon) {
++		cx = view->open_anim.start_cx + (tcx - view->open_anim.start_cx) * ease;
++		cy = view->open_anim.start_cy + (tcy - view->open_anim.start_cy) * ease;
++	} else {
++		cx = tcx + view->open_anim.slide_dx * (1.0f - ease);
++		cy = tcy + (view->open_anim.slide_dx == 0.0f ? 14.0f : 0.0f) * (1.0f - ease);
++	}
++	int px = (int)lroundf(cx - (float)sw * 0.5f);
++	int py = (int)lroundf(cy - (float)sh * 0.5f);
 +
-+	wlr_scene_node_set_position(&view->scene_tree->node, bx + ox, by + oy);
++	wlr_scene_node_set_position(&view->scene_tree->node, px, py);
 +
 +	float base_op = view_target_opacity(view, view == server.active_view);
 +	if (view->content_tree) {
@@ -1629,6 +1677,8 @@ index f24a9b9..beed422 100644
 +	view->open_anim.scale_x = 1.0f;
 +	view->open_anim.scale_y = 1.0f;
 +	view->open_anim.alpha = 1.0f;
++	view->open_anim.from_icon = false;
++	view->open_anim.slide_dx = 0.0f;
 +
 +	if (view->content_tree) {
 +		apply_tree_scale_xy(view->content_tree, 1.0f, 1.0f, true);
@@ -1652,12 +1702,14 @@ index f24a9b9..beed422 100644
 +		view_stop_open_anim(view);
 +		return 0;
 +	}
++	uint64_t dur = view->open_anim.duration_ms > 0
++		? view->open_anim.duration_ms : EON_OPEN_ANIM_MS;
 +	uint64_t elapsed = eon_monotonic_ms() - view->open_anim.start_ms;
-+	if (elapsed >= EON_OPEN_ANIM_MS) {
++	if (elapsed >= dur) {
 +		view_stop_open_anim(view);
 +		return 0;
 +	}
-+	view->open_anim.progress = (float)elapsed / (float)EON_OPEN_ANIM_MS;
++	view->open_anim.progress = (float)elapsed / (float)dur;
 +	view_apply_open_anim_state(view);
 +	if (view->open_anim.timer) {
 +		wl_event_source_timer_update(view->open_anim.timer, EON_OPEN_ANIM_TICK_MS);
@@ -1668,20 +1720,50 @@ index f24a9b9..beed422 100644
 +void
 +view_start_open_anim(struct view *view)
 +{
++	if (!view) {
++		return;
++	}
 +	int w = view->current.width > 0 ? view->current.width : view->pending.width;
 +	int h = view->current.height > 0 ? view->current.height : view->pending.height;
-+	if (!view || !view->mapped || view->minimized || view->fullscreen
++	if (!view->mapped || view->minimized
 +			|| !view->scene_tree || !view->content_tree
 +			|| w <= 0 || h <= 0) {
 +		return;
 +	}
++	view_stop_morph_anim(view);
 +	view_stop_open_anim(view);
++
++	float ix = 0.0f, iy = 0.0f;
++	if (view->tiled_region && view->tiled_region->name) {
++		view->open_anim.duration_ms = 240;
++		view->open_anim.from_icon = false;
++		view->open_anim.start_scale = 0.86f;
++		if (strcmp(view->tiled_region->name, "split-right") == 0) {
++			view->open_anim.slide_dx = 28.0f;
++		} else if (strcmp(view->tiled_region->name, "split-left") == 0) {
++			view->open_anim.slide_dx = -28.0f;
++		} else {
++			view->open_anim.slide_dx = 0.0f;
++		}
++	} else if (oneos_lookup_icon_target(view, &ix, &iy)) {
++		view->open_anim.duration_ms = 270;
++		view->open_anim.from_icon = true;
++		view->open_anim.start_cx = ix;
++		view->open_anim.start_cy = iy;
++		view->open_anim.start_scale = 0.24f;
++		view->open_anim.slide_dx = 0.0f;
++	} else {
++		view->open_anim.duration_ms = EON_OPEN_ANIM_MS;
++		view->open_anim.from_icon = false;
++		view->open_anim.start_scale = EON_OPEN_START_SCALE;
++		view->open_anim.slide_dx = 0.0f;
++	}
 +
 +	view->open_anim.active = true;
 +	view->open_anim.start_ms = eon_monotonic_ms();
 +	view->open_anim.progress = 0.0f;
-+	view->open_anim.scale_x = EON_OPEN_START_SCALE;
-+	view->open_anim.scale_y = EON_OPEN_START_SCALE;
++	view->open_anim.scale_x = view->open_anim.start_scale;
++	view->open_anim.scale_y = view->open_anim.start_scale;
 +	view->open_anim.alpha = 0.0f;
 +
 +	view_update_ambience_blur(view);
@@ -1693,6 +1775,172 @@ index f24a9b9..beed422 100644
 +		wl_event_source_timer_update(view->open_anim.timer, EON_OPEN_ANIM_TICK_MS);
 +	} else {
 +		view_stop_open_anim(view);
++	}
++}
++
++static void
++view_apply_morph_anim_state(struct view *view, float t)
++{
++	if (!view || !view->scene_tree || !view->morph_anim.active) {
++		return;
++	}
++	if (t < 0.0f) {
++		t = 0.0f;
++	} else if (t > 1.0f) {
++		t = 1.0f;
++	}
++	struct wlr_box from = view->morph_anim.from_box;
++	struct wlr_box to = view->morph_anim.to_box;
++
++	/* Shrink-dip (~86%), glide cleanly to split/max half, expand smoothly into target rect */
++	float u = powf(t, 0.78f);
++	float dip = 1.0f - EON_MORPH_DIP_DEPTH * sinf((float)M_PI * u);
++
++	float mt = (t - 0.08f) / 0.74f;
++	if (mt < 0.0f) {
++		mt = 0.0f;
++	} else if (mt > 1.0f) {
++		mt = 1.0f;
++	}
++	float me = (mt < 0.5f)
++		? (4.0f * mt * mt * mt)
++		: (1.0f - powf(-2.0f * mt + 2.0f, 3.0f) * 0.5f);
++
++	float from_cx = (float)from.x + (float)from.width * 0.5f;
++	float from_cy = (float)from.y + (float)from.height * 0.5f;
++	float to_cx = (float)to.x + (float)to.width * 0.5f;
++	float to_cy = (float)to.y + (float)to.height * 0.5f;
++
++	float cx = from_cx + (to_cx - from_cx) * me;
++	float cy = from_cy + (to_cy - from_cy) * me;
++	float base_w = (float)from.width + ((float)to.width - (float)from.width) * me;
++	float base_h = (float)from.height + ((float)to.height - (float)from.height) * me;
++
++	int vis_w = (int)lroundf(base_w * dip);
++	int vis_h = (int)lroundf(base_h * dip);
++	if (vis_w < 2) {
++		vis_w = 2;
++	}
++	if (vis_h < 2) {
++		vis_h = 2;
++	}
++	int vis_x = (int)lroundf(cx - (float)vis_w * 0.5f);
++	int vis_y = (int)lroundf(cy - (float)vis_h * 0.5f);
++
++	view->morph_anim.vis_box = (struct wlr_box){
++		.x = vis_x,
++		.y = vis_y,
++		.width = vis_w,
++		.height = vis_h,
++	};
++
++	int cur_w = view->current.width > 0 ? view->current.width : view->pending.width;
++	int cur_h = view->current.height > 0 ? view->current.height : view->pending.height;
++	if (cur_w <= 0 || cur_h <= 0) {
++		return;
++	}
++	float sx = (float)vis_w / (float)cur_w;
++	float sy = (float)vis_h / (float)cur_h;
++
++	wlr_scene_node_set_position(&view->scene_tree->node, vis_x, vis_y);
++	float base_op = view_target_opacity(view, view == server.active_view);
++	if (view->content_tree) {
++		apply_tree_scale_xy(view->content_tree, sx, sy, false);
++		apply_tree_opacity(view->content_tree, base_op);
++	}
++	if (view->ambience_blur && view->ambience_blur->node.enabled) {
++		wlr_scene_node_set_position(&view->ambience_blur->node, 0, 0);
++		wlr_scene_buffer_set_dest_size(view->ambience_blur, vis_w, vis_h);
++		wlr_scene_buffer_set_opacity(view->ambience_blur, 1.0f);
++	}
++	ssd_set_enabled(view->ssd, false);
++}
++
++void
++view_stop_morph_anim(struct view *view)
++{
++	if (!view) {
++		return;
++	}
++	if (view->morph_anim.timer) {
++		wl_event_source_remove(view->morph_anim.timer);
++		view->morph_anim.timer = NULL;
++	}
++	if (!view->morph_anim.active) {
++		return;
++	}
++	view->morph_anim.active = false;
++	if (view->content_tree) {
++		apply_tree_scale_xy(view->content_tree, 1.0f, 1.0f, true);
++	}
++	if (view->scene_tree) {
++		wlr_scene_node_set_position(&view->scene_tree->node,
++			view->current.x, view->current.y);
++	}
++	ssd_set_enabled(view->ssd, true);
++	ssd_update_geometry(view->ssd);
++	view_update_opacity(view);
++}
++
++static int
++eon_morph_anim_tick(void *data)
++{
++	struct view *view = data;
++	if (!view || !view->morph_anim.active || !view->mapped || view->minimized) {
++		view_stop_morph_anim(view);
++		return 0;
++	}
++	uint64_t dur = view->morph_anim.duration_ms > 0
++		? view->morph_anim.duration_ms : EON_MORPH_ANIM_MS;
++	uint64_t elapsed = eon_monotonic_ms() - view->morph_anim.start_ms;
++	if (elapsed >= dur) {
++		view_stop_morph_anim(view);
++		return 0;
++	}
++	float t = (float)elapsed / (float)dur;
++	view_apply_morph_anim_state(view, t);
++	if (view->morph_anim.timer) {
++		wl_event_source_timer_update(view->morph_anim.timer, EON_OPEN_ANIM_TICK_MS);
++	}
++	return 0;
++}
++
++void
++view_start_morph_anim(struct view *view, struct wlr_box from_box,
++		struct wlr_box to_box)
++{
++	if (!view || !view->mapped || view->minimized || !view->been_mapped
++			|| !view->scene_tree || !view->content_tree
++			|| wlr_box_empty(&from_box) || wlr_box_empty(&to_box)) {
++		return;
++	}
++	if (abs(from_box.x - to_box.x) <= 4
++			&& abs(from_box.y - to_box.y) <= 4
++			&& abs(from_box.width - to_box.width) <= 4
++			&& abs(from_box.height - to_box.height) <= 4) {
++		return;
++	}
++	view_stop_open_anim(view);
++	if (view->morph_anim.timer) {
++		wl_event_source_remove(view->morph_anim.timer);
++		view->morph_anim.timer = NULL;
++	}
++	view->morph_anim.active = true;
++	view->morph_anim.start_ms = eon_monotonic_ms();
++	view->morph_anim.duration_ms = EON_MORPH_ANIM_MS;
++	view->morph_anim.from_box = from_box;
++	view->morph_anim.to_box = to_box;
++	view->morph_anim.vis_box = from_box;
++
++	view_update_ambience_blur(view);
++	view_apply_morph_anim_state(view, 0.0f);
++
++	view->morph_anim.timer = wl_event_loop_add_timer(
++		server.wl_event_loop, eon_morph_anim_tick, view);
++	if (view->morph_anim.timer) {
++		wl_event_source_timer_update(view->morph_anim.timer, EON_OPEN_ANIM_TICK_MS);
++	} else {
++		view_stop_morph_anim(view);
 +	}
 +}
 +
@@ -1818,7 +2066,9 @@ index f24a9b9..beed422 100644
 +eon_close_anim_apply(struct eon_close_anim *anim, float t)
 +{
 +	float inv = 1.0f - t;
-+	float ease = 1.0f - inv * inv * inv;
++	float ease = anim->is_minimize
++		? (1.0f - inv * inv * inv * inv)
++		: (1.0f - inv * inv * inv);
 +	float scale = 1.0f - (1.0f - anim->end_scale) * ease;
 +	float cur_cx = anim->cx + (anim->target_cx - anim->cx) * ease;
 +	float cur_cy = anim->cy + (anim->target_cy - anim->cy) * ease;
@@ -2125,6 +2375,13 @@ index f24a9b9..beed422 100644
 +		return;
 +	}
 +	view_update_ambience_blur(view);
++	if (view->morph_anim.active) {
++		uint64_t dur = view->morph_anim.duration_ms > 0
++			? view->morph_anim.duration_ms : EON_MORPH_ANIM_MS;
++		uint64_t elapsed = eon_monotonic_ms() - view->morph_anim.start_ms;
++		view_apply_morph_anim_state(view, (float)elapsed / (float)dur);
++		return;
++	}
 +	if (view->open_anim.active) {
 +		view_apply_open_anim_state(view);
 +		return;
@@ -2159,17 +2416,25 @@ index f24a9b9..beed422 100644
  	if (view->impl->set_activated) {
  		view->impl->set_activated(view, activated);
  	}
-@@ -564,6 +1431,9 @@ void
+@@ -564,8 +1669,15 @@ void
  view_moved(struct view *view)
  {
  	assert(view);
-+	if (view->open_anim.active && server.grabbed_view == view) {
+-	wlr_scene_node_set_position(&view->scene_tree->node,
+-		view->current.x, view->current.y);
++	if ((view->open_anim.active || view->morph_anim.active)
++			&& server.grabbed_view == view) {
 +		view_stop_open_anim(view);
++		view_stop_morph_anim(view);
 +	}
- 	wlr_scene_node_set_position(&view->scene_tree->node,
- 		view->current.x, view->current.y);
++	if (!view->open_anim.active && !view->morph_anim.active) {
++		wlr_scene_node_set_position(&view->scene_tree->node,
++			view->current.x, view->current.y);
++	}
  	/*
-@@ -576,6 +1446,7 @@ view_moved(struct view *view)
+ 	 * Only floating views change output when moved. Non-floating
+ 	 * views (maximized/tiled/fullscreen) are tied to a particular
+@@ -576,6 +1688,7 @@ view_moved(struct view *view)
  	}
  	view_update_outputs(view);
  	ssd_update_geometry(view->ssd);
@@ -2177,7 +2442,7 @@ index f24a9b9..beed422 100644
  	cursor_update_focus();
  	if (rc.resize_indicator && server.grabbed_view == view) {
  		resize_indicator_update(view);
-@@ -788,6 +1659,94 @@ minimize_sub_views(struct view *view, bool minimized, bool *need_refocus)
+@@ -788,6 +1901,94 @@ minimize_sub_views(struct view *view, bool minimized, bool *need_refocus)
  	wl_array_release(&children);
  }
  
@@ -2272,13 +2537,16 @@ index f24a9b9..beed422 100644
  /*
   * Minimize the whole view-hierarchy from top to bottom regardless of which one
   * in the hierarchy requested the minimize. For example, if an 'About' or
-@@ -811,8 +1770,16 @@ view_minimize(struct view *view, bool minimized)
+@@ -811,8 +2012,19 @@ view_minimize(struct view *view, bool minimized)
  	 * 'open file' dialog), so it saves trying to unmap them twice
  	 */
  	struct view *root = view_get_root(view);
 +	bool was_minimized = root->minimized;
 +	if (minimized && !was_minimized && root->mapped && !oneos_suppress_minimize_anim) {
++		view_stop_morph_anim(root);
 +		view_start_minimize_anim(root);
++	} else if (minimized) {
++		view_stop_morph_anim(root);
 +	}
  	_minimize(root, minimized, &need_refocus);
  	minimize_sub_views(root, minimized, &need_refocus);
@@ -2289,7 +2557,7 @@ index f24a9b9..beed422 100644
  
  	/*
  	 * Update focus only at the end to avoid repeated focus changes.
-@@ -825,6 +1792,7 @@ view_minimize(struct view *view, bool minimized)
+@@ -825,6 +2037,7 @@ view_minimize(struct view *view, bool minimized)
  			desktop_focus_view(view, /* raise */ true);
  		}
  	}
@@ -2297,7 +2565,7 @@ index f24a9b9..beed422 100644
  }
  
  bool
-@@ -1357,6 +2325,7 @@ view_set_maximized(struct view *view, enum view_axis maximized)
+@@ -1357,6 +2570,7 @@ view_set_maximized(struct view *view, enum view_axis maximized)
  	}
  
  	view->maximized = maximized;
@@ -2305,7 +2573,7 @@ index f24a9b9..beed422 100644
  	wl_signal_emit_mutable(&view->events.maximized, NULL);
  
  	/*
-@@ -1365,6 +2334,7 @@ view_set_maximized(struct view *view, enum view_axis maximized)
+@@ -1365,6 +2579,7 @@ view_set_maximized(struct view *view, enum view_axis maximized)
  	 * up using an outdated ssd->margin to calculate offsets.
  	 */
  	ssd_update_margin(view->ssd);
@@ -2313,7 +2581,7 @@ index f24a9b9..beed422 100644
  }
  
  bool
-@@ -1400,6 +2370,80 @@ view_is_floating(struct view *view)
+@@ -1400,6 +2615,80 @@ view_is_floating(struct view *view)
  		|| view_is_tiled(view));
  }
  
@@ -2394,7 +2662,7 @@ index f24a9b9..beed422 100644
  static void
  view_notify_tiled(struct view *view)
  {
-@@ -1407,6 +2451,7 @@ view_notify_tiled(struct view *view)
+@@ -1407,6 +2696,7 @@ view_notify_tiled(struct view *view)
  	if (view->impl->notify_tiled) {
  		view->impl->notify_tiled(view);
  	}
@@ -2402,7 +2670,44 @@ index f24a9b9..beed422 100644
  }
  
  /* Reset tiled state of view without changing geometry */
-@@ -1736,6 +2781,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
+@@ -1427,8 +2717,8 @@ in_interactive_move(struct view *view)
+ 		&& server.grabbed_view == view);
+ }
+ 
+-void
+-view_maximize(struct view *view, enum view_axis axis)
++static void
++view_maximize_internal(struct view *view, enum view_axis axis, bool animate)
+ {
+ 	assert(view);
+ 
+@@ -1440,6 +2730,8 @@ view_maximize(struct view *view, enum view_axis axis)
+ 		return;
+ 	}
+ 
++	struct wlr_box old_box = view->morph_anim.active
++		? view->morph_anim.vis_box : view->current;
+ 	bool store_natural_geometry = !in_interactive_move(view);
+ 	view_set_shade(view, false);
+ 
+@@ -1476,6 +2768,16 @@ view_maximize(struct view *view, enum view_axis axis)
+ 	} else {
+ 		view_apply_special_geometry(view);
+ 	}
++	if (animate && view->mapped && !view->minimized && view->been_mapped
++			&& !in_interactive_move(view)) {
++		view_start_morph_anim(view, old_box, view->pending);
++	}
++}
++
++void
++view_maximize(struct view *view, enum view_axis axis)
++{
++	view_maximize_internal(view, axis, true);
+ }
+ 
+ void
+@@ -1736,6 +3038,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
  	}
  
  	set_fullscreen(view, fullscreen);
@@ -2410,7 +2715,7 @@ index f24a9b9..beed422 100644
  	if (view_is_floating(view)) {
  		view_apply_natural_geometry(view);
  	} else {
-@@ -1748,6 +2794,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
+@@ -1748,6 +3051,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
  	 * isn't called. Update cursor focus explicitly for that case.
  	 */
  	cursor_update_focus();
@@ -2418,11 +2723,60 @@ index f24a9b9..beed422 100644
  }
  
  void
-@@ -2574,6 +3621,9 @@ view_destroy(struct view *view)
+@@ -2105,9 +3409,11 @@ view_snap_to_edge(struct view *view, enum lab_edge edge,
+ 		}
+ 	}
+ 
++	struct wlr_box old_box = view->morph_anim.active
++		? view->morph_anim.vis_box : view->current;
+ 	if (view->maximized != VIEW_AXIS_NONE) {
+ 		/* Unmaximize + keep using existing natural_geometry */
+-		view_maximize(view, VIEW_AXIS_NONE);
++		view_maximize_internal(view, VIEW_AXIS_NONE, false);
+ 	} else if (store_natural_geometry) {
+ 		/* store current geometry as new natural_geometry */
+ 		view_store_natural_geometry(view);
+@@ -2117,6 +3423,10 @@ view_snap_to_edge(struct view *view, enum lab_edge edge,
+ 	view->tiled = edge;
+ 	view_notify_tiled(view);
+ 	view_apply_tiled_geometry(view);
++	if (view->mapped && !view->minimized && view->been_mapped
++			&& !in_interactive_move(view)) {
++		view_start_morph_anim(view, old_box, view->pending);
++	}
+ }
+ 
+ void
+@@ -2138,9 +3448,11 @@ view_snap_to_region(struct view *view, struct region *region)
+ 	bool store_natural_geometry = !in_interactive_move(view);
+ 	view_set_shade(view, false);
+ 
++	struct wlr_box old_box = view->morph_anim.active
++		? view->morph_anim.vis_box : view->current;
+ 	if (view->maximized != VIEW_AXIS_NONE) {
+ 		/* Unmaximize + keep using existing natural_geometry */
+-		view_maximize(view, VIEW_AXIS_NONE);
++		view_maximize_internal(view, VIEW_AXIS_NONE, false);
+ 	} else if (store_natural_geometry) {
+ 		/* store current geometry as new natural_geometry */
+ 		view_store_natural_geometry(view);
+@@ -2149,6 +3461,10 @@ view_snap_to_region(struct view *view, struct region *region)
+ 	view->tiled_region = region;
+ 	view_notify_tiled(view);
+ 	view_apply_region_geometry(view);
++	if (view->mapped && !view->minimized && view->been_mapped
++			&& !in_interactive_move(view)) {
++		view_start_morph_anim(view, old_box, view->pending);
++	}
+ }
+ 
+ void
+@@ -2574,6 +3890,10 @@ view_destroy(struct view *view)
  	clear_last_placement(view);
  	view_set_icon(view, NULL, NULL);
  	menu_on_view_destroy(view);
 +	view_stop_open_anim(view);
++	view_stop_morph_anim(view);
 +	view->ambience_blur = NULL;
 +	eon_write_tiled_state();
  

@@ -109,6 +109,8 @@ struct VerticalPill {
     area: DrawingArea,
     icon: Image,
     value: Rc<Cell<f64>>,
+    display_value: Rc<Cell<f64>>,
+    anim_source: Rc<RefCell<Option<glib::SourceId>>>,
     muted: Rc<Cell<bool>>,
     last_user_edit: Rc<Cell<Option<Instant>>>,
 }
@@ -118,7 +120,10 @@ impl VerticalPill {
     where
         F: Fn(f64) + 'static,
     {
-        let value = Rc::new(Cell::new(initial.clamp(0.0, 1.0)));
+        let init = initial.clamp(0.0, 1.0);
+        let value = Rc::new(Cell::new(init));
+        let display_value = Rc::new(Cell::new(init));
+        let anim_source = Rc::new(RefCell::new(None::<glib::SourceId>));
         let muted = Rc::new(Cell::new(false));
         let hovered = Rc::new(Cell::new(false));
         let last_user_edit = Rc::new(Cell::new(None::<Instant>));
@@ -130,7 +135,7 @@ impl VerticalPill {
             .build();
         area.set_size_request(PILL_WIDTH, PILL_HEIGHT);
 
-        let v_draw = Rc::clone(&value);
+        let v_draw = Rc::clone(&display_value);
         let m_draw = Rc::clone(&muted);
         let h_draw = Rc::clone(&hovered);
         area.set_draw_func(move |_, cr, w, h| {
@@ -160,14 +165,48 @@ impl VerticalPill {
         root.add_overlay(&icon);
 
         let on_change = Rc::new(on_change);
+        let start_ease = {
+            let value = Rc::clone(&value);
+            let display_value = Rc::clone(&display_value);
+            let anim_source = Rc::clone(&anim_source);
+            let area = area.clone();
+            move || {
+                if anim_source.borrow().is_some() {
+                    return;
+                }
+                let v_t = Rc::clone(&value);
+                let d_t = Rc::clone(&display_value);
+                let s_t = Rc::clone(&anim_source);
+                let a_t = area.clone();
+                let id = glib::timeout_add_local(Duration::from_millis(16), move || {
+                    let cur = d_t.get();
+                    let target = v_t.get();
+                    let diff = target - cur;
+                    if diff.abs() <= 0.002 {
+                        d_t.set(target);
+                        s_t.borrow_mut().take();
+                        a_t.queue_draw();
+                        glib::ControlFlow::Break
+                    } else {
+                        d_t.set(cur + diff * 0.28);
+                        a_t.queue_draw();
+                        glib::ControlFlow::Continue
+                    }
+                });
+                *anim_source.borrow_mut() = Some(id);
+            }
+        };
+
         let apply_val = {
             let value = Rc::clone(&value);
+            let display_value = Rc::clone(&display_value);
             let muted = Rc::clone(&muted);
             let area = area.clone();
             let last_edit = Rc::clone(&last_user_edit);
             let last_cmd = Rc::clone(&last_cmd_apply);
             let cb = Rc::clone(&on_change);
-            move |next: f64, force_cmd: bool| {
+            let ease = start_ease.clone();
+            move |next: f64, force_cmd: bool, immediate_visual: bool| {
                 let clamped = next.clamp(0.0, 1.0);
                 value.set(clamped);
                 if clamped > 0.01 {
@@ -175,7 +214,12 @@ impl VerticalPill {
                 }
                 let now = Instant::now();
                 last_edit.set(Some(now));
-                area.queue_draw();
+                if immediate_visual {
+                    display_value.set(clamped);
+                    area.queue_draw();
+                } else {
+                    ease();
+                }
                 let should_send = force_cmd
                     || last_cmd
                         .get()
@@ -196,7 +240,7 @@ impl VerticalPill {
         drag.connect_drag_begin(move |_, _, y| {
             sy_begin.set(y);
             let h = (root_begin.height() as f64).max(PILL_HEIGHT as f64);
-            apply_begin(1.0 - y / h, true);
+            apply_begin(1.0 - y / h, true, false);
         });
         let sy_upd = Rc::clone(&drag_start_y);
         let apply_upd = apply_val.clone();
@@ -204,7 +248,7 @@ impl VerticalPill {
         drag.connect_drag_update(move |_, _, off_y| {
             let h = (root_upd.height() as f64).max(PILL_HEIGHT as f64);
             let cur_y = sy_upd.get() + off_y;
-            apply_upd(1.0 - cur_y / h, false);
+            apply_upd(1.0 - cur_y / h, false, true);
         });
         let sy_end = Rc::clone(&drag_start_y);
         let apply_end = apply_val.clone();
@@ -212,7 +256,7 @@ impl VerticalPill {
         drag.connect_drag_end(move |_, _, off_y| {
             let h = (root_end.height() as f64).max(PILL_HEIGHT as f64);
             let cur_y = sy_end.get() + off_y;
-            apply_end(1.0 - cur_y / h, true);
+            apply_end(1.0 - cur_y / h, true, true);
         });
         root.add_controller(drag);
 
@@ -221,7 +265,7 @@ impl VerticalPill {
         let apply_scr = apply_val;
         scroll.connect_scroll(move |_, _, dy| {
             let delta = if dy < 0.0 { 0.05 } else { -0.05 };
-            apply_scr(v_scr.get() + delta, true);
+            apply_scr(v_scr.get() + delta, true, false);
             glib::Propagation::Stop
         });
         root.add_controller(scroll);
@@ -246,9 +290,37 @@ impl VerticalPill {
             area,
             icon,
             value,
+            display_value,
+            anim_source,
             muted,
             last_user_edit,
         }
+    }
+
+    fn ensure_anim_timer(&self) {
+        if self.anim_source.borrow().is_some() {
+            return;
+        }
+        let v_t = Rc::clone(&self.value);
+        let d_t = Rc::clone(&self.display_value);
+        let s_t = Rc::clone(&self.anim_source);
+        let a_t = self.area.clone();
+        let id = glib::timeout_add_local(Duration::from_millis(16), move || {
+            let cur = d_t.get();
+            let target = v_t.get();
+            let diff = target - cur;
+            if diff.abs() <= 0.002 {
+                d_t.set(target);
+                s_t.borrow_mut().take();
+                a_t.queue_draw();
+                glib::ControlFlow::Break
+            } else {
+                d_t.set(cur + diff * 0.28);
+                a_t.queue_draw();
+                glib::ControlFlow::Continue
+            }
+        });
+        *self.anim_source.borrow_mut() = Some(id);
     }
 
     fn set_external(&self, val: f64, muted: bool) {
@@ -264,6 +336,7 @@ impl VerticalPill {
         if changed {
             self.value.set(clamped);
             self.muted.set(muted);
+            self.ensure_anim_timer();
             self.area.queue_draw();
         }
     }
@@ -362,7 +435,7 @@ impl QuickPillsBox {
 
         let revealer = Revealer::builder()
             .transition_type(RevealerTransitionType::SlideDown)
-            .transition_duration(180)
+            .transition_duration(200)
             .reveal_child(false)
             .halign(Align::End)
             .valign(Align::Start)

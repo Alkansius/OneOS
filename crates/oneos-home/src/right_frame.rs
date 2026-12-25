@@ -20,7 +20,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Button, ContentFit, EventSequenceState, GestureClick, Image, Label, Orientation,
-    Overflow, Overlay, Picture, pango,
+    Overflow, Overlay, Picture, Stack, StackTransitionType, pango,
 };
 
 use crate::mpris::{self, MediaState};
@@ -52,7 +52,8 @@ enum HeroItem {
 #[derive(Clone)]
 pub struct RightFrameBox {
     root: Overlay,
-    content_host: gtk4::Box,
+    content_stack: Stack,
+    slot_flip: Rc<Cell<bool>>,
     corner_bar: gtk4::Box,
     prev_btn: Button,
     counter_lbl: Label,
@@ -72,11 +73,15 @@ impl RightFrameBox {
         tracker: Option<ToplevelClient>,
         latest_wins: Rc<RefCell<Vec<ToplevelInfo>>>,
     ) -> Self {
-        let content_host = gtk4::Box::new(Orientation::Horizontal, 16);
-        content_host.set_hexpand(true);
-        content_host.set_vexpand(true);
-        content_host.set_valign(Align::Center);
-        content_host.set_halign(Align::Fill);
+        let content_stack = Stack::new();
+        content_stack.set_hexpand(true);
+        content_stack.set_vexpand(true);
+        content_stack.set_valign(Align::Fill);
+        content_stack.set_halign(Align::Fill);
+        content_stack.set_vhomogeneous(false);
+        content_stack.set_hhomogeneous(false);
+        content_stack.set_transition_duration(240);
+        content_stack.set_transition_type(StackTransitionType::Crossfade);
 
         let make_corner_icon = |icon: &str, tip: &str| {
             let ic = Image::from_icon_name(icon);
@@ -111,12 +116,13 @@ impl RightFrameBox {
         let root = Overlay::new();
         root.set_hexpand(true);
         root.set_vexpand(true);
-        root.set_child(Some(&content_host));
+        root.set_child(Some(&content_stack));
         root.add_overlay(&corner_bar);
 
         let this = Self {
             root,
-            content_host,
+            content_stack,
+            slot_flip: Rc::new(Cell::new(false)),
             corner_bar,
             prev_btn,
             counter_lbl,
@@ -137,7 +143,7 @@ impl RightFrameBox {
             if len > 1 {
                 let cur = me_p.active_index.get().min(len - 1);
                 me_p.active_index.set((cur + len - 1) % len);
-                me_p.render(true);
+                me_p.render_with_transition(true, StackTransitionType::SlideRight);
             }
         });
 
@@ -147,7 +153,7 @@ impl RightFrameBox {
             if len > 1 {
                 let cur = me_n.active_index.get().min(len - 1);
                 me_n.active_index.set((cur + 1) % len);
-                me_n.render(true);
+                me_n.render_with_transition(true, StackTransitionType::SlideLeft);
             }
         });
 
@@ -301,6 +307,30 @@ impl RightFrameBox {
     }
 
     fn render(&self, force: bool) {
+        self.render_with_transition(force, StackTransitionType::Crossfade);
+    }
+
+    fn make_page_box() -> gtk4::Box {
+        let host = gtk4::Box::new(Orientation::Horizontal, 16);
+        host.set_hexpand(true);
+        host.set_vexpand(true);
+        host.set_valign(Align::Center);
+        host.set_halign(Align::Fill);
+        host
+    }
+
+    fn push_page(&self, page: &gtk4::Box, transition: StackTransitionType) {
+        let next_flip = !self.slot_flip.get();
+        self.slot_flip.set(next_flip);
+        let slot_name = if next_flip { "a" } else { "b" };
+        if let Some(old) = self.content_stack.child_by_name(slot_name) {
+            self.content_stack.remove(&old);
+        }
+        self.content_stack.add_named(page, Some(slot_name));
+        self.content_stack.set_visible_child_full(slot_name, transition);
+    }
+
+    fn render_with_transition(&self, force: bool, transition: StackTransitionType) {
         let items = self.items();
         let total = items.len();
         if total == 0 {
@@ -308,9 +338,8 @@ impl RightFrameBox {
                 return;
             }
             *self.rendered_key.borrow_mut() = "idle".to_string();
-            while let Some(child) = self.content_host.first_child() {
-                self.content_host.remove(&child);
-            }
+            let empty_page = Self::make_page_box();
+            self.push_page(&empty_page, StackTransitionType::Crossfade);
             self.corner_bar.set_visible(false);
             return;
         }
@@ -324,10 +353,6 @@ impl RightFrameBox {
         }
         *self.rendered_key.borrow_mut() = key;
 
-        while let Some(child) = self.content_host.first_child() {
-            self.content_host.remove(&child);
-        }
-
         // Update subtle top-right corner bar
         let show_nav = total > 1;
         let show_dismiss = matches!(active, HeroItem::Notif(_));
@@ -340,17 +365,19 @@ impl RightFrameBox {
         }
         self.corner_bar.set_visible(show_nav || show_dismiss);
 
+        let page = Self::make_page_box();
         match active {
             HeroItem::Notif(item) => {
                 if item.actions.len() >= 2 {
-                    self.render_action_notif(item.clone());
+                    self.render_action_notif(&page, item.clone());
                 } else {
-                    self.render_standard_notif(item.clone());
+                    self.render_standard_notif(&page, item.clone());
                 }
             }
-            HeroItem::Media(state) => self.render_media(state.clone()),
-            HeroItem::Weather(state) => self.render_weather(state.clone()),
+            HeroItem::Media(state) => self.render_media(&page, state.clone()),
+            HeroItem::Weather(state) => self.render_weather(&page, state.clone()),
         }
+        self.push_page(&page, transition);
     }
 
     fn build_visual_photo_or_icon(
@@ -391,7 +418,7 @@ impl RightFrameBox {
     }
 
     /// State 1: Call / Interactive notification with 2 centered action pills (Answer / Decline)
-    fn render_action_notif(&self, item: NotifItem) {
+    fn render_action_notif(&self, host: &gtk4::Box, item: NotifItem) {
         let icon_name = item
             .icon
             .as_deref()
@@ -456,12 +483,12 @@ impl RightFrameBox {
         right.append(&title);
         right.append(&pills);
 
-        self.content_host.append(&visual);
-        self.content_host.append(&right);
+        host.append(&visual);
+        host.append(&right);
     }
 
     /// State 2: Active MPRIS Media Player (96×96 cover, `Artist · Track`, 3 ring buttons)
-    fn render_media(&self, state: MediaState) {
+    fn render_media(&self, host: &gtk4::Box, state: MediaState) {
         let visual = Self::build_visual_photo_or_icon(
             state.art_path.as_deref(),
             "audio-x-generic-symbolic",
@@ -563,12 +590,12 @@ impl RightFrameBox {
         right.append(&raise_btn);
         right.append(&controls);
 
-        self.content_host.append(&cover_btn);
-        self.content_host.append(&right);
+        host.append(&cover_btn);
+        host.append(&right);
     }
 
     /// Default Idle Fallback: Live Weather Widget (96×96 Fluent weather icon, temp + city, details)
-    fn render_weather(&self, state: WeatherState) {
+    fn render_weather(&self, host: &gtk4::Box, state: WeatherState) {
         let visual = gtk4::Box::new(Orientation::Vertical, 0);
         visual.add_css_class("oneos-hero-visual");
         visual.add_css_class("oneos-hero-icon-well");
@@ -627,12 +654,12 @@ impl RightFrameBox {
         right.append(&top_row);
         right.append(&detail);
 
-        self.content_host.append(&visual);
-        self.content_host.append(&right);
+        host.append(&visual);
+        host.append(&right);
     }
 
     /// State 3: Standard App / System Notification (96×96 dark icon well, centered title & body)
-    fn render_standard_notif(&self, item: NotifItem) {
+    fn render_standard_notif(&self, host: &gtk4::Box, item: NotifItem) {
         let icon_name = item
             .icon
             .as_deref()
@@ -697,6 +724,6 @@ impl RightFrameBox {
         });
         row.add_controller(click);
 
-        self.content_host.append(&row);
+        host.append(&row);
     }
 }

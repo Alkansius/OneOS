@@ -39,14 +39,18 @@ struct RadialGauge {
     overlay: Overlay,
     area: DrawingArea,
     value_label: Label,
-    primary_frac: Rc<Cell<f64>>,
-    secondary_frac: Rc<Cell<f64>>,
+    primary_cur: Rc<Cell<f64>>,
+    primary_target: Rc<Cell<f64>>,
+    secondary_cur: Rc<Cell<f64>>,
+    secondary_target: Rc<Cell<f64>>,
 }
 
 impl RadialGauge {
     fn new(caption: &str, sub_text: &str) -> (gtk4::Box, Self, Label) {
-        let primary_frac = Rc::new(Cell::new(0.0f64));
-        let secondary_frac = Rc::new(Cell::new(0.0f64));
+        let primary_cur = Rc::new(Cell::new(0.0f64));
+        let primary_target = Rc::new(Cell::new(0.0f64));
+        let secondary_cur = Rc::new(Cell::new(0.0f64));
+        let secondary_target = Rc::new(Cell::new(0.0f64));
 
         let area = DrawingArea::builder()
             .content_width(GAUGE_SIZE)
@@ -56,8 +60,8 @@ impl RadialGauge {
             .can_target(false)
             .build();
 
-        let p_draw = Rc::clone(&primary_frac);
-        let s_draw = Rc::clone(&secondary_frac);
+        let p_draw = Rc::clone(&primary_cur);
+        let s_draw = Rc::clone(&secondary_cur);
         area.set_draw_func(move |_, cr, w, h| {
             draw_radial_gauge(cr, w as f64, h as f64, p_draw.get(), s_draw.get());
         });
@@ -95,19 +99,44 @@ impl RadialGauge {
             overlay,
             area,
             value_label,
-            primary_frac,
-            secondary_frac,
+            primary_cur,
+            primary_target,
+            secondary_cur,
+            secondary_target,
         };
         (col, gauge, sub)
     }
 
-    fn set_values(&self, primary: f64, secondary: f64, text: &str) {
+    fn set_target(&self, primary: f64, secondary: f64, text: &str) -> bool {
         let p = primary.clamp(0.0, 1.0);
         let s = secondary.clamp(0.0, 1.0);
-        self.primary_frac.set(p);
-        self.secondary_frac.set(s);
+        self.primary_target.set(p);
+        self.secondary_target.set(s);
         self.value_label.set_text(text);
+        (self.primary_cur.get() - p).abs() > 0.0015
+            || (self.secondary_cur.get() - s).abs() > 0.0015
+    }
+
+    fn step_anim(&self) -> bool {
+        let mut moving = false;
+        let pc = self.primary_cur.get();
+        let pt = self.primary_target.get();
+        if (pt - pc).abs() > 0.0015 {
+            self.primary_cur.set(pc + (pt - pc) * 0.18);
+            moving = true;
+        } else {
+            self.primary_cur.set(pt);
+        }
+        let sc = self.secondary_cur.get();
+        let st = self.secondary_target.get();
+        if (st - sc).abs() > 0.0015 {
+            self.secondary_cur.set(sc + (st - sc) * 0.18);
+            moving = true;
+        } else {
+            self.secondary_cur.set(st);
+        }
         self.area.queue_draw();
+        moving
     }
 
     fn queue_redraw(&self) {
@@ -283,6 +312,7 @@ pub struct ResourceWidgetBox {
     net_gauge: RadialGauge,
     net_sub: Label,
     sampler: Rc<RefCell<SamplerState>>,
+    anim_source: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
 impl ResourceWidgetBox {
@@ -322,9 +352,30 @@ impl ResourceWidgetBox {
             net_gauge,
             net_sub,
             sampler,
+            anim_source: Rc::new(RefCell::new(None)),
         };
         this.refresh();
         this
+    }
+
+    fn ensure_anim_timer(&self) {
+        if self.anim_source.borrow().is_some() {
+            return;
+        }
+        let me = self.clone();
+        let src_ref = Rc::clone(&self.anim_source);
+        let id = glib::timeout_add_local(Duration::from_millis(16), move || {
+            let m1 = me.cpu_gauge.step_anim();
+            let m2 = me.ram_gauge.step_anim();
+            let m3 = me.net_gauge.step_anim();
+            if m1 || m2 || m3 {
+                glib::ControlFlow::Continue
+            } else {
+                src_ref.borrow_mut().take();
+                glib::ControlFlow::Break
+            }
+        });
+        *self.anim_source.borrow_mut() = Some(id);
     }
 
     pub fn widget(&self) -> &gtk4::Box {
@@ -367,8 +418,9 @@ impl ResourceWidgetBox {
             0.0
         };
         let cpu_pct = (cpu_frac * 100.0).round() as u32;
-        self.cpu_gauge
-            .set_values(cpu_frac, 0.0, &format!("{cpu_pct}%"));
+        let mut animate = self
+            .cpu_gauge
+            .set_target(cpu_frac, 0.0, &format!("{cpu_pct}%"));
         self.cpu_sub.set_text(if cpu_pct >= 80 {
             "High"
         } else if cpu_pct >= 40 {
@@ -380,8 +432,9 @@ impl ResourceWidgetBox {
         // RAM
         let (ram_frac, ram_txt) = read_mem_usage();
         let ram_pct = (ram_frac * 100.0).round() as u32;
-        self.ram_gauge
-            .set_values(ram_frac, 0.0, &format!("{ram_pct}%"));
+        animate |= self
+            .ram_gauge
+            .set_target(ram_frac, 0.0, &format!("{ram_pct}%"));
         self.ram_sub.set_text(&ram_txt);
 
         // Internet / network speed
@@ -403,12 +456,15 @@ impl ResourceWidgetBox {
 
         let rx_label = format_compact_rate(rx_bps);
         let tx_label = format_compact_rate(tx_bps);
-        self.net_gauge.set_values(
+        animate |= self.net_gauge.set_target(
             net_rate_fraction(rx_bps),
             net_rate_fraction(tx_bps),
             &rx_label,
         );
         self.net_sub.set_text(&format!("↑ {tx_label}/s"));
+        if animate {
+            self.ensure_anim_timer();
+        }
         let _ = self.cpu_gauge.overlay.is_visible();
     }
 }

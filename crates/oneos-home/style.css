@@ -68,7 +68,7 @@ button.oneos-status-btn {
     background-image: none;
     border: none;
     box-shadow: none;
-    transition: background-color 120ms ease;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button.oneos-status-btn:hover {
@@ -77,11 +77,29 @@ button.oneos-status-btn:hover {
 
 button.oneos-status-btn:active {
     background-color: rgba(255, 255, 255, 0.22);
+    transform: scale(0.92);
+}
+
+button.oneos-drives-btn.has-drives .oneos-status-icon {
+    color: @eon_accent_bright;
+}
+
+button.oneos-power-btn:hover {
+    background-color: rgba(220, 68, 68, 0.26);
+}
+
+button.oneos-power-btn:hover .oneos-status-icon {
+    color: #fca5a5;
 }
 
 /* Center desktop stage: 2 pinned EON OS frosted widget frames above scrollable 7-col app grid */
 .oneos-center-stage {
     padding: 84px 32px 16px 32px;
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oneos-center-stage.is-split-entering {
+    opacity: 0.0;
 }
 
 .oneos-widgets-grid {
@@ -100,6 +118,13 @@ button.oneos-status-btn:active {
     );
     border: 1px solid rgba(255, 255, 255, 0.20);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+    transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oneos-widget-card:hover {
+    background-color: rgba(20, 32, 42, 0.52);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
 }
 
 /* Left widget frame: EON OS radial system resource monitors */
@@ -188,19 +213,25 @@ button.oneos-tile-btn:focus-visible {
     background-image: none;
     border: none;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26);
-    transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, opacity 140ms ease;
+    transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button.oneos-tile-btn:hover .oneos-icon-circle,
 button.oneos-tile-btn:focus-visible .oneos-icon-circle {
     background-color: rgba(28, 42, 54, 0.76);
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
-    transform: scale(1.06);
+    transform: scale(1.07);
 }
 
 button.oneos-tile-btn:active .oneos-icon-circle {
     background-color: rgba(34, 52, 66, 0.86);
-    transform: scale(0.95);
+    transform: scale(0.93);
+}
+
+button.oneos-tile-btn.is-launching .oneos-icon-circle {
+    background-color: rgba(34, 56, 72, 0.90);
+    box-shadow: 0 0 22px @eon_accent_hover, 0 12px 28px rgba(0, 0, 0, 0.42);
+    transform: scale(1.13);
 }
 
 button.oneos-tile-btn.is-running .oneos-icon-circle {
@@ -343,11 +374,12 @@ button.oneos-call-pill {
     font-size: 11.5px;
     font-weight: 600;
     color: #ffffff;
-    transition: filter 120ms ease, transform 120ms ease;
+    transition: filter 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button.oneos-call-pill:hover {
     filter: brightness(1.12);
+    transform: scale(1.03);
 }
 
 button.oneos-call-pill:active {
@@ -374,7 +406,7 @@ button.oneos-hero-ring-btn {
     color: #f8fafc;
     box-shadow: none;
     -gtk-icon-style: symbolic;
-    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease, transform 120ms ease;
+    transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button.oneos-hero-ring-btn.is-primary {
@@ -388,6 +420,11 @@ button.oneos-hero-ring-btn:hover {
     background-color: rgba(255, 255, 255, 0.14);
     border-color: #ffffff;
     color: #ffffff;
+    transform: scale(1.06);
+}
+
+button.oneos-hero-ring-btn:active {
+    transform: scale(0.93);
 }
 
 button.oneos-hero-ring-btn.is-active {
@@ -419,11 +456,13 @@ button.oneos-hero-corner-btn {
     color: rgba(226, 232, 240, 0.72);
     box-shadow: none;
     -gtk-icon-style: symbolic;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button.oneos-hero-corner-btn:hover {
     background-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
+    transform: scale(1.08);
 }
 
 .oneos-weather-temp {
@@ -503,15 +542,182 @@ button.oneos-split-search-btn:hover {
 /* Vertical frosted-glass Volume & Brightness pills beneath the top-right status icons */
 .oneos-quick-pills {
     margin-top: 46px;
-    margin-right: 18px;
+    margin-right: 48px;
 }
 
 .oneos-vert-pill {
     border-radius: 999px;
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oneos-vert-pill:hover {
+    transform: scale(1.03);
 }
 
 .oneos-pill-icon {
     color: rgba(248, 250, 252, 0.94);
     -gtk-icon-style: symbolic;
+}
+
+/* Shared frosted glass popover menu styling (Power Menu & External Drives) */
+.oneos-power-menu {
+    margin-top: 46px;
+    margin-right: 18px;
+    min-width: 196px;
+    padding: 8px;
+    border-radius: 12px;
+    background-color: rgba(14, 22, 30, 0.80);
+    background-image: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.09) 0%,
+        rgba(10, 16, 24, 0.24) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
+}
+
+button.oneos-power-item {
+    min-height: 34px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: rgba(241, 245, 249, 0.94);
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.oneos-power-item:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+button.oneos-power-item:active {
+    transform: scale(0.97);
+}
+
+button.oneos-power-item.is-danger:hover {
+    background-color: rgba(220, 68, 68, 0.28);
+    color: #fecaca;
+}
+
+.oneos-power-item-icon {
+    -gtk-icon-style: symbolic;
+}
+
+separator.oneos-menu-sep {
+    background-color: rgba(255, 255, 255, 0.12);
+    min-height: 1px;
+    margin: 3px 6px;
+}
+
+/* External Drives frosted popover */
+.oneos-drives-menu {
+    margin-top: 46px;
+    margin-right: 76px;
+    min-width: 288px;
+    max-width: 320px;
+    padding: 12px;
+    border-radius: 12px;
+    background-color: rgba(14, 22, 30, 0.82);
+    background-image: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.09) 0%,
+        rgba(10, 16, 24, 0.24) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
+}
+
+.oneos-drives-header-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f8fafc;
+}
+
+.oneos-drives-scroll,
+.oneos-drives-scroll > viewport {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.oneos-drives-empty {
+    font-size: 12px;
+    color: rgba(148, 163, 184, 0.84);
+    padding: 14px 4px;
+}
+
+.oneos-drive-row {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oneos-drive-row:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.oneos-drive-icon {
+    color: @eon_accent_bright;
+    -gtk-icon-style: symbolic;
+}
+
+.oneos-drive-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f8fafc;
+}
+
+.oneos-drive-sub {
+    font-size: 10.5px;
+    color: rgba(203, 213, 225, 0.78);
+    font-feature-settings: "tnum";
+}
+
+button.oneos-drive-action-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.08);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f8fafc;
+    box-shadow: none;
+    -gtk-icon-style: symbolic;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.oneos-drive-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-color: @eon_accent;
+    transform: scale(1.06);
+}
+
+button.oneos-drive-footer-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: rgba(241, 245, 249, 0.90);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: none;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.oneos-drive-footer-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: @eon_accent_hover;
+    color: #ffffff;
 }

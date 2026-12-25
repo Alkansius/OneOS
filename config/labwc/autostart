@@ -71,7 +71,7 @@ if [ -S /run/dbus/system_bus_socket ]; then
         nm-applet --indicator >/tmp/nm-applet.log 2>&1 &
     fi
     if command -v udiskie >/dev/null 2>&1; then
-        udiskie --automount --no-tray >/tmp/udiskie.log 2>&1 &
+        udiskie --automount --notify --no-tray >/tmp/udiskie.log 2>&1 &
     fi
 fi
 
