@@ -1317,7 +1317,20 @@ impl HomeGrid {
         let pills_t3 = grid.quick_pills.clone();
         let drives_t3 = grid.drives_menu.clone();
         let power_btn_for_click = top_strip.power_btn.clone();
+        let layout_for_align = top_strip.layout_label.clone();
+        let power_for_align = top_strip.power_btn.clone();
+        let win_for_align = window.clone();
         top_strip.power_btn.connect_clicked(move |_| {
+            if let (Some(lb), Some(rb)) = (
+                layout_for_align.compute_bounds(&win_for_align),
+                power_for_align.compute_bounds(&win_for_align),
+            ) {
+                let cluster_w = (rb.x() + rb.width() - lb.x()).round().max(120.0) as i32;
+                let right_margin =
+                    (win_for_align.width() as f32 - (rb.x() + rb.width())).round().max(0.0) as i32;
+                let top_margin = (rb.y() + rb.height() + 10.0).round().max(44.0) as i32;
+                power_t.align_to_cluster(cluster_w, right_margin, top_margin);
+            }
             pills_t3.set_revealed(false);
             drives_t3.set_revealed(false);
             power_t.toggle();

@@ -19,6 +19,7 @@ fn is_ukrainian() -> bool {
 #[derive(Clone)]
 pub struct PowerMenuBox {
     revealer: Revealer,
+    container: gtk4::Box,
 }
 
 impl PowerMenuBox {
@@ -35,6 +36,8 @@ impl PowerMenuBox {
             .reveal_child(false)
             .halign(Align::End)
             .valign(Align::Start)
+            .margin_top(50)
+            .margin_end(18)
             .child(&container)
             .build();
 
@@ -46,8 +49,9 @@ impl PowerMenuBox {
             let label = Label::new(Some(text));
             label.set_halign(Align::Start);
             label.set_hexpand(true);
+            label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
-            let row = gtk4::Box::new(Orientation::Horizontal, 10);
+            let row = gtk4::Box::new(Orientation::Horizontal, 8);
             row.append(&icon);
             row.append(&label);
 
@@ -102,7 +106,13 @@ impl PowerMenuBox {
         container.append(&suspend);
         container.append(&logout);
 
-        Self { revealer }
+        Self { revealer, container }
+    }
+
+    pub fn align_to_cluster(&self, width: i32, margin_end: i32, margin_top: i32) {
+        self.container.set_size_request(width, -1);
+        self.revealer.set_margin_end(margin_end);
+        self.revealer.set_margin_top(margin_top);
     }
 
     pub fn widget(&self) -> &Revealer {
