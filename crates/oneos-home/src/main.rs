@@ -52,7 +52,7 @@ use ring::{HOME_RING_SIZE, HomeRingKind, HomeRingOverlay, TileMask};
 
 const APP_ID: &str = "org.oneos.Home";
 const HOME_CSS: &str = include_str!("../style.css");
-const STAGE_WIDTH: i32 = 776;
+const STAGE_WIDTH: i32 = 836;
 
 const WALLPAPER_CANDIDATES: &[&str] = &[
     "/workspace/assets/wallpapers/default.png",
@@ -157,7 +157,7 @@ struct HomeGrid {
     drives_menu: DrivesMenuBox,
     power_menu: PowerMenuBox,
     top_strip_box: gtk4::Box,
-    widgets_grid: Grid,
+    dashboard_card: gtk4::Box,
     split_header_revealer: Revealer,
     stage: gtk4::Box,
     split_row: gtk4::Box,
@@ -1152,26 +1152,19 @@ impl HomeGrid {
         let drives_menu = DrivesMenuBox::new();
         let power_menu = PowerMenuBox::new();
 
-        // 3:4 pinned frosted EON OS widget frames aligned with the 7-column app grid
-        let widgets_grid = Grid::new();
-        widgets_grid.add_css_class("oneos-widgets-grid");
-        widgets_grid.set_column_homogeneous(true);
-        widgets_grid.set_column_spacing(14);
-        widgets_grid.set_hexpand(true);
-        widgets_grid.set_vexpand(false);
+        // Unified top frosted dashboard container: left telemetry charts + right nested hero card
+        let dashboard_grid = Grid::new();
+        dashboard_grid.set_column_homogeneous(true);
+        dashboard_grid.set_column_spacing(14);
+        dashboard_grid.set_hexpand(true);
+        dashboard_grid.set_vexpand(false);
+        dashboard_grid.attach(resources.widget(), 0, 0, 6, 1);
+        dashboard_grid.attach(right_frame.widget(), 6, 0, 7, 1);
 
-        let left_card = gtk4::Box::new(Orientation::Vertical, 0);
-        left_card.add_css_class("oneos-widget-card");
-        left_card.set_hexpand(true);
-        left_card.append(resources.widget());
-
-        let right_card = gtk4::Box::new(Orientation::Vertical, 0);
-        right_card.add_css_class("oneos-widget-card");
-        right_card.set_hexpand(true);
-        right_card.append(right_frame.widget());
-
-        widgets_grid.attach(&left_card, 0, 0, 3, 1);
-        widgets_grid.attach(&right_card, 3, 0, 4, 1);
+        let dashboard_card = gtk4::Box::new(Orientation::Vertical, 0);
+        dashboard_card.add_css_class("oneos-dashboard-card");
+        dashboard_card.set_hexpand(true);
+        dashboard_card.append(&dashboard_grid);
 
         // Compact header displayed only in split-screen app picker mode
         let split_title = Label::new(Some("Split Screen"));
@@ -1208,15 +1201,21 @@ impl HomeGrid {
             .child(&split_header)
             .build();
 
+        let apps_panel = gtk4::Box::new(Orientation::Vertical, 0);
+        apps_panel.add_css_class("oneos-apps-panel");
+        apps_panel.set_hexpand(true);
+        apps_panel.set_vexpand(true);
+        apps_panel.append(&scroller);
+
         let stage = gtk4::Box::new(Orientation::Vertical, 0);
         stage.add_css_class("oneos-center-stage");
         stage.set_size_request(STAGE_WIDTH, -1);
         stage.set_halign(Align::Center);
         stage.set_valign(Align::Fill);
         stage.set_vexpand(true);
-        stage.append(&widgets_grid);
+        stage.append(&dashboard_card);
         stage.append(&split_header_revealer);
-        stage.append(&scroller);
+        stage.append(&apps_panel);
         stage.append(&search_revealer);
 
         let stage_slot = gtk4::Box::new(Orientation::Vertical, 0);
@@ -1256,7 +1255,7 @@ impl HomeGrid {
             drives_menu,
             power_menu,
             top_strip_box: top_strip.container.clone(),
-            widgets_grid,
+            dashboard_card,
             split_header_revealer,
             stage,
             split_row,
@@ -1509,7 +1508,7 @@ impl HomeGrid {
                 self.quick_pills.set_visible(true);
                 self.drives_menu.set_visible(true);
                 self.power_menu.set_visible(true);
-                self.widgets_grid.set_visible(true);
+                self.dashboard_card.set_visible(true);
                 self.split_header_revealer.set_reveal_child(false);
                 self.stage.remove_css_class("is-split-entering");
                 self.split_spacer_left.set_visible(false);
@@ -1531,7 +1530,7 @@ impl HomeGrid {
                 self.quick_pills.set_visible(false);
                 self.drives_menu.set_visible(false);
                 self.power_menu.set_visible(false);
-                self.widgets_grid.set_visible(false);
+                self.dashboard_card.set_visible(false);
                 self.split_spacer_left.set_visible(next == SplitPickerSide::Right);
                 self.split_spacer_right.set_visible(next == SplitPickerSide::Left);
                 self.split_row.set_homogeneous(true);

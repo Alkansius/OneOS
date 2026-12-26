@@ -30,8 +30,8 @@ impl PowerMenuBox {
         container.set_valign(Align::Start);
 
         let revealer = Revealer::builder()
-            .transition_type(RevealerTransitionType::SlideDown)
-            .transition_duration(200)
+            .transition_type(RevealerTransitionType::SlideLeft)
+            .transition_duration(220)
             .reveal_child(false)
             .halign(Align::End)
             .valign(Align::Start)

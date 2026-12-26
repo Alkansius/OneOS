@@ -1,20 +1,32 @@
-//! EON OS-styled system resource widgets (CPU load, RAM usage, Internet speed)
-//! for the left frosted frame of the OneOS Home Screen.
+//! OneOS desktop system telemetry panel matching the unified dark-glass dashboard layout:
+//!   1. RAM vertical rounded bar + `Free:` / `Used:` stats
+//!   2. Storage semicircular arch gauge (`df -kP /`, cached every 10s)
+//!   3. Processor real-time scrolling area chart (rolling 40-sample history)
 //!
-//! Uses zero-fork Linux `/proc` sampling every 1 second.
+//! Zero-fork Linux `/proc` sampling every 1s with self-stopping 60fps ease-out animations
+//! (0% idle CPU once values settle).
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::fs;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gtk4::cairo::{Antialias, Context, LineCap};
+use eon_core::accent;
+use gtk4::cairo::{Antialias, Context, LineCap, LineJoin, LinearGradient};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, DrawingArea, Label, Orientation, Overlay};
 
-const GAUGE_SIZE: i32 = 62;
+const CPU_HISTORY_LEN: usize = 40;
+const RAM_BAR_W: i32 = 30;
+const RAM_BAR_H: i32 = 66;
+const STORAGE_ARC_W: i32 = 78;
+const STORAGE_ARC_H: i32 = 58;
+const CPU_CHART_W: i32 = 148;
+const CPU_CHART_H: i32 = 68;
 
 #[derive(Clone, Copy, Default)]
 struct CpuSample {
@@ -22,187 +34,17 @@ struct CpuSample {
     idle: u64,
 }
 
-#[derive(Clone, Copy, Default)]
-struct NetSample {
-    rx_bytes: u64,
-    tx_bytes: u64,
-    at: Option<Instant>,
+#[derive(Clone, Default)]
+struct StorageSnapshot {
+    frac: f64,
+    used_gb: f64,
+    total_gb: f64,
 }
 
 struct SamplerState {
     cpu_prev: Option<CpuSample>,
-    net_prev: NetSample,
-}
-
-#[derive(Clone)]
-struct RadialGauge {
-    overlay: Overlay,
-    area: DrawingArea,
-    value_label: Label,
-    primary_cur: Rc<Cell<f64>>,
-    primary_target: Rc<Cell<f64>>,
-    secondary_cur: Rc<Cell<f64>>,
-    secondary_target: Rc<Cell<f64>>,
-}
-
-impl RadialGauge {
-    fn new(caption: &str, sub_text: &str) -> (gtk4::Box, Self, Label) {
-        let primary_cur = Rc::new(Cell::new(0.0f64));
-        let primary_target = Rc::new(Cell::new(0.0f64));
-        let secondary_cur = Rc::new(Cell::new(0.0f64));
-        let secondary_target = Rc::new(Cell::new(0.0f64));
-
-        let area = DrawingArea::builder()
-            .content_width(GAUGE_SIZE)
-            .content_height(GAUGE_SIZE)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .can_target(false)
-            .build();
-
-        let p_draw = Rc::clone(&primary_cur);
-        let s_draw = Rc::clone(&secondary_cur);
-        area.set_draw_func(move |_, cr, w, h| {
-            draw_radial_gauge(cr, w as f64, h as f64, p_draw.get(), s_draw.get());
-        });
-
-        let value_label = Label::new(Some("0%"));
-        value_label.add_css_class("oneos-res-value");
-        value_label.set_halign(Align::Center);
-        value_label.set_valign(Align::Center);
-        value_label.set_can_target(false);
-
-        let overlay = Overlay::new();
-        overlay.set_size_request(GAUGE_SIZE, GAUGE_SIZE);
-        overlay.set_halign(Align::Center);
-        overlay.set_valign(Align::Center);
-        overlay.set_child(Some(&area));
-        overlay.add_overlay(&value_label);
-
-        let label = Label::new(Some(caption));
-        label.add_css_class("oneos-res-label");
-        label.set_halign(Align::Center);
-
-        let sub = Label::new(Some(sub_text));
-        sub.add_css_class("oneos-res-sub");
-        sub.set_halign(Align::Center);
-
-        let col = gtk4::Box::new(Orientation::Vertical, 2);
-        col.set_halign(Align::Center);
-        col.set_valign(Align::Center);
-        col.set_hexpand(true);
-        col.append(&overlay);
-        col.append(&label);
-        col.append(&sub);
-
-        let gauge = Self {
-            overlay,
-            area,
-            value_label,
-            primary_cur,
-            primary_target,
-            secondary_cur,
-            secondary_target,
-        };
-        (col, gauge, sub)
-    }
-
-    fn set_target(&self, primary: f64, secondary: f64, text: &str) -> bool {
-        let p = primary.clamp(0.0, 1.0);
-        let s = secondary.clamp(0.0, 1.0);
-        self.primary_target.set(p);
-        self.secondary_target.set(s);
-        self.value_label.set_text(text);
-        (self.primary_cur.get() - p).abs() > 0.0015
-            || (self.secondary_cur.get() - s).abs() > 0.0015
-    }
-
-    fn step_anim(&self) -> bool {
-        let mut moving = false;
-        let pc = self.primary_cur.get();
-        let pt = self.primary_target.get();
-        if (pt - pc).abs() > 0.0015 {
-            self.primary_cur.set(pc + (pt - pc) * 0.18);
-            moving = true;
-        } else {
-            self.primary_cur.set(pt);
-        }
-        let sc = self.secondary_cur.get();
-        let st = self.secondary_target.get();
-        if (st - sc).abs() > 0.0015 {
-            self.secondary_cur.set(sc + (st - sc) * 0.18);
-            moving = true;
-        } else {
-            self.secondary_cur.set(st);
-        }
-        self.area.queue_draw();
-        moving
-    }
-
-    fn queue_redraw(&self) {
-        self.area.queue_draw();
-    }
-}
-
-fn draw_radial_gauge(cr: &Context, width: f64, height: f64, primary: f64, secondary: f64) {
-    let accent = eon_core::accent::current_accent();
-    let (ar, ag, ab) = accent.rgb;
-    let (br, bg, bb) = accent.bright_rgb;
-
-    cr.set_antialias(Antialias::Best);
-    cr.set_line_cap(LineCap::Round);
-
-    let cx = width * 0.5;
-    let cy = height * 0.5;
-    let r = (width.min(height) * 0.5 - 5.2).max(8.0);
-    let start = -PI * 0.5;
-
-    // Subtle dark obsidian inner well
-    cr.new_path();
-    cr.arc(cx, cy, r - 3.0, 0.0, 2.0 * PI);
-    cr.set_source_rgba(0.04, 0.07, 0.10, 0.44);
-    let _ = cr.fill();
-
-    // Base track
-    cr.new_path();
-    cr.arc(cx, cy, r, 0.0, 2.0 * PI);
-    cr.set_line_width(3.0);
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-    let _ = cr.stroke();
-
-    // Optional inner secondary arc (used for upload rate on NET gauge)
-    if secondary > 0.005 {
-        let inner_r = r - 5.2;
-        cr.new_path();
-        cr.arc(cx, cy, inner_r, 0.0, 2.0 * PI);
-        cr.set_line_width(1.4);
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.07);
-        let _ = cr.stroke();
-
-        let end_s = start + secondary.clamp(0.0, 1.0) * 2.0 * PI;
-        cr.new_path();
-        cr.arc(cx, cy, inner_r, start, end_s);
-        cr.set_line_width(1.8);
-        cr.set_source_rgba(0.56, 0.78, 0.98, 0.80);
-        let _ = cr.stroke();
-    }
-
-    // Glowing primary arc matching EON OS dock ring aesthetic
-    if primary > 0.005 {
-        let end = start + primary.clamp(0.0, 1.0) * 2.0 * PI;
-
-        cr.new_path();
-        cr.arc(cx, cy, r, start, end);
-        cr.set_line_width(6.2);
-        cr.set_source_rgba(ar, ag, ab, 0.30);
-        let _ = cr.stroke();
-
-        cr.new_path();
-        cr.arc(cx, cy, r, start, end);
-        cr.set_line_width(2.8);
-        cr.set_source_rgba(br, bg, bb, 0.96);
-        let _ = cr.stroke();
-    }
+    last_storage_at: Option<Instant>,
+    storage: StorageSnapshot,
 }
 
 fn read_cpu_sample() -> Option<CpuSample> {
@@ -221,9 +63,10 @@ fn read_cpu_sample() -> Option<CpuSample> {
     Some(CpuSample { total, idle })
 }
 
-fn read_mem_usage() -> (f64, String) {
+/// Returns `(used_fraction, free_gb, used_gb, total_gb)`.
+fn read_mem_usage() -> (f64, f64, f64, f64) {
     let Ok(content) = fs::read_to_string("/proc/meminfo") else {
-        return (0.0, "0.0G".to_string());
+        return (0.0, 0.0, 0.0, 0.0);
     };
     let mut total_kb = 0u64;
     let mut avail_kb = 0u64;
@@ -243,139 +86,465 @@ fn read_mem_usage() -> (f64, String) {
         }
     }
     if total_kb == 0 {
-        return (0.0, "0.0G".to_string());
+        return (0.0, 0.0, 0.0, 0.0);
     }
     let used_kb = total_kb.saturating_sub(avail_kb);
-    let frac = used_kb as f64 / total_kb as f64;
-    let used_gb = used_kb as f64 / (1024.0 * 1024.0);
-    let total_gb = total_kb as f64 / (1024.0 * 1024.0);
-    (frac, format!("{used_gb:.1}/{total_gb:.0}G"))
+    let kib_to_gb = 1024.0 * 1024.0;
+    (
+        used_kb as f64 / total_kb as f64,
+        avail_kb as f64 / kib_to_gb,
+        used_kb as f64 / kib_to_gb,
+        total_kb as f64 / kib_to_gb,
+    )
 }
 
-fn read_net_totals() -> (u64, u64) {
-    let Ok(content) = fs::read_to_string("/proc/net/dev") else {
-        return (0, 0);
+/// POSIX `df -kP /` works identically on both BusyBox (Alpine) and GNU coreutils.
+fn read_root_storage() -> StorageSnapshot {
+    let Ok(out) = Command::new("df")
+        .args(["-kP", "/"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return StorageSnapshot::default();
     };
-    let mut rx_sum = 0u64;
-    let mut tx_sum = 0u64;
-    for line in content.lines().skip(2) {
-        let Some((iface, rest)) = line.split_once(':') else {
-            continue;
-        };
-        let name = iface.trim();
-        if name.is_empty() || name == "lo" {
-            continue;
-        }
-        let cols: Vec<&str> = rest.split_whitespace().collect();
-        if cols.len() >= 9 {
-            let rx = cols[0].parse::<u64>().unwrap_or(0);
-            let tx = cols[8].parse::<u64>().unwrap_or(0);
-            rx_sum = rx_sum.saturating_add(rx);
-            tx_sum = tx_sum.saturating_add(tx);
-        }
+    if !out.status.success() {
+        return StorageSnapshot::default();
     }
-    (rx_sum, tx_sum)
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(data_line) = text.lines().nth(1) else {
+        return StorageSnapshot::default();
+    };
+    let cols: Vec<&str> = data_line.split_whitespace().collect();
+    if cols.len() < 4 {
+        return StorageSnapshot::default();
+    }
+    let total_kb = cols[1].parse::<u64>().unwrap_or(0);
+    let used_kb = cols[2].parse::<u64>().unwrap_or(0);
+    if total_kb == 0 {
+        return StorageSnapshot::default();
+    }
+    let kib_to_gb = 1024.0 * 1024.0;
+    StorageSnapshot {
+        frac: (used_kb as f64 / total_kb as f64).clamp(0.0, 1.0),
+        used_gb: used_kb as f64 / kib_to_gb,
+        total_gb: total_kb as f64 / kib_to_gb,
+    }
 }
 
-/// Normalize throughput onto a smooth logarithmic curve (1 KB/s .. 100 MB/s).
-fn net_rate_fraction(bps: f64) -> f64 {
-    if bps < 512.0 {
-        return 0.0;
-    }
-    let min_l = 1024.0f64.log10(); // 3.0
-    let max_l = (100.0 * 1024.0 * 1024.0f64).log10(); // ~8.02
-    ((bps.log10() - min_l) / (max_l - min_l)).clamp(0.06, 1.0)
-}
-
-fn format_compact_rate(bps: f64) -> String {
-    if bps >= 1024.0 * 1024.0 {
-        let mb = bps / (1024.0 * 1024.0);
-        if mb >= 10.0 {
-            format!("{mb:.0}M")
-        } else {
-            format!("{mb:.1}M")
-        }
-    } else if bps >= 1024.0 {
-        format!("{:.0}K", bps / 1024.0)
+fn format_gb_short(gb: f64) -> String {
+    if gb >= 100.0 {
+        format!("{gb:.0} GB")
     } else {
-        format!("{:.0}B", bps.max(0.0))
+        format!("{gb:.1} GB")
     }
+}
+
+fn draw_rounded_rect(cr: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let rad = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    cr.new_sub_path();
+    cr.arc(x + w - rad, y + rad, rad, -PI * 0.5, 0.0);
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, PI * 0.5);
+    cr.arc(x + rad, y + h - rad, rad, PI * 0.5, PI);
+    cr.arc(x + rad, y + rad, rad, PI, 1.5 * PI);
+    cr.close_path();
+}
+
+fn draw_ram_tank(cr: &Context, w: f64, h: f64, frac: f64) {
+    cr.set_antialias(Antialias::Best);
+    let pal = accent::current_accent();
+    let (ar, ag, ab) = pal.rgb;
+    let (br, bg, bb) = pal.bright_rgb;
+
+    let pad = 0.75;
+    let cw = (w - pad * 2.0).max(1.0);
+    let ch = (h - pad * 2.0).max(1.0);
+    let radius = 4.0;
+
+    cr.save().ok();
+    draw_rounded_rect(cr, pad, pad, cw, ch, radius);
+    cr.clip();
+
+    // Subtle muted track representing free memory
+    cr.set_source_rgba(148.0 / 255.0, 163.0 / 255.0, 184.0 / 255.0, 0.16);
+    let _ = cr.paint();
+
+    let fill_frac = frac.clamp(0.0, 1.0);
+    let fill_h = (ch * fill_frac).clamp(0.0, ch);
+    if fill_h > 0.5 {
+        let fy = pad + ch - fill_h;
+        let grad = LinearGradient::new(0.0, pad + ch, 0.0, fy);
+        grad.add_color_stop_rgba(0.0, ar, ag, ab, 0.88);
+        grad.add_color_stop_rgba(1.0, br, bg, bb, 0.96);
+        let _ = cr.set_source(&grad);
+        cr.rectangle(pad, fy, cw, fill_h);
+        let _ = cr.fill();
+
+        // Crisp glowing meniscus highlight line
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.42);
+        cr.set_line_width(1.2);
+        cr.move_to(pad, fy + 0.6);
+        cr.line_to(pad + cw, fy + 0.6);
+        let _ = cr.stroke();
+    }
+    cr.restore().ok();
+
+    draw_rounded_rect(cr, pad, pad, cw, ch, radius);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+fn draw_storage_arc(cr: &Context, w: f64, h: f64, frac: f64) {
+    cr.set_antialias(Antialias::Best);
+    cr.set_line_cap(LineCap::Round);
+
+    let pal = accent::current_accent();
+    let (ar, ag, ab) = pal.rgb;
+    let (br, bg, bb) = pal.bright_rgb;
+
+    let cx = w * 0.5;
+    let cy = h * 0.64;
+    let r = (w.min(h * 1.32) * 0.5 - 7.5).max(12.0);
+    let stroke_w = 8.2;
+
+    // 200° arch spanning smoothly over the top (170° -> 370°)
+    let start = 170.0_f64.to_radians();
+    let sweep = 200.0_f64.to_radians();
+    let end_full = start + sweep;
+
+    // Track
+    cr.new_path();
+    cr.arc(cx, cy, r, start, end_full);
+    cr.set_line_width(stroke_w);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
+    let _ = cr.stroke();
+
+    // Glowing used arc
+    let clamped = frac.clamp(0.0, 1.0);
+    if clamped > 0.005 {
+        let end_val = start + sweep * clamped;
+        cr.new_path();
+        cr.arc(cx, cy, r, start, end_val);
+        cr.set_line_width(stroke_w + 4.0);
+        cr.set_source_rgba(ar, ag, ab, 0.24);
+        let _ = cr.stroke();
+
+        cr.new_path();
+        cr.arc(cx, cy, r, start, end_val);
+        cr.set_line_width(stroke_w);
+        let grad = LinearGradient::new(cx - r, cy, cx + r, cy);
+        grad.add_color_stop_rgba(0.0, ar, ag, ab, 0.96);
+        grad.add_color_stop_rgba(1.0, br, bg, bb, 1.0);
+        let _ = cr.set_source(&grad);
+        let _ = cr.stroke();
+    }
+}
+
+fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
+    cr.set_antialias(Antialias::Best);
+    cr.set_line_join(LineJoin::Round);
+    cr.set_line_cap(LineCap::Round);
+
+    let pal = accent::current_accent();
+    let (ar, ag, ab) = pal.rgb;
+    let (br, bg, bb) = pal.bright_rgb;
+
+    let left_pad = 18.0;
+    let top_pad = 4.0;
+    let right_pad = 2.0;
+    let bot_pad = 4.0;
+    let pw = (w - left_pad - right_pad).max(10.0);
+    let ph = (h - top_pad - bot_pad).max(10.0);
+
+    // Subtle Y-axis labels & horizontal gridlines
+    cr.select_font_face(
+        "Inter",
+        gtk4::cairo::FontSlant::Normal,
+        gtk4::cairo::FontWeight::Normal,
+    );
+    cr.set_font_size(7.0);
+    for pct in [100, 80, 60, 40, 20] {
+        let frac = pct as f64 / 100.0;
+        let y = top_pad + ph * (1.0 - frac);
+
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+        cr.set_line_width(0.8);
+        cr.move_to(left_pad, y);
+        cr.line_to(left_pad + pw, y);
+        let _ = cr.stroke();
+
+        cr.set_source_rgba(203.0 / 255.0, 213.0 / 255.0, 225.0 / 255.0, 0.48);
+        let txt = format!("{pct}");
+        let tx = if pct >= 100 { 0.0 } else { 4.5 };
+        cr.move_to(tx, y + 2.4);
+        let _ = cr.show_text(&txt);
+    }
+
+    // Axes baseline
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+    cr.set_line_width(0.8);
+    cr.move_to(left_pad, top_pad);
+    cr.line_to(left_pad, top_pad + ph);
+    cr.line_to(left_pad + pw, top_pad + ph);
+    let _ = cr.stroke();
+
+    if history.len() < 2 {
+        return;
+    }
+
+    let n = history.len();
+    let step_x = pw / (n.saturating_sub(1).max(1) as f64);
+
+    // Filled cyan gradient area under curve
+    cr.new_path();
+    let base_y = top_pad + ph;
+    cr.move_to(left_pad, base_y);
+    for (i, val) in history.iter().enumerate() {
+        let x = left_pad + i as f64 * step_x;
+        let y = top_pad + ph * (1.0 - val.clamp(0.0, 1.0));
+        cr.line_to(x, y);
+    }
+    cr.line_to(left_pad + (n - 1) as f64 * step_x, base_y);
+    cr.close_path();
+
+    let fill = LinearGradient::new(0.0, top_pad, 0.0, base_y);
+    fill.add_color_stop_rgba(0.0, br, bg, bb, 0.56);
+    fill.add_color_stop_rgba(0.65, ar, ag, ab, 0.24);
+    fill.add_color_stop_rgba(1.0, ar, ag, ab, 0.02);
+    let _ = cr.set_source(&fill);
+    let _ = cr.fill();
+
+    // Crisp bright top stroke line
+    cr.new_path();
+    for (i, val) in history.iter().enumerate() {
+        let x = left_pad + i as f64 * step_x;
+        let y = top_pad + ph * (1.0 - val.clamp(0.0, 1.0));
+        if i == 0 {
+            cr.move_to(x, y);
+        } else {
+            cr.line_to(x, y);
+        }
+    }
+    cr.set_source_rgba(br, bg, bb, 0.96);
+    cr.set_line_width(1.3);
+    let _ = cr.stroke();
 }
 
 #[derive(Clone)]
 pub struct ResourceWidgetBox {
     root: gtk4::Box,
-    cpu_gauge: RadialGauge,
-    cpu_sub: Label,
-    ram_gauge: RadialGauge,
-    ram_sub: Label,
-    net_gauge: RadialGauge,
-    net_sub: Label,
+    ram_area: DrawingArea,
+    ram_free_lbl: Label,
+    ram_used_lbl: Label,
+    ram_cur: Rc<Cell<f64>>,
+    ram_target: Rc<Cell<f64>>,
+    storage_area: DrawingArea,
+    storage_title_lbl: Label,
+    storage_pct_lbl: Label,
+    storage_sub_lbl: Label,
+    storage_cur: Rc<Cell<f64>>,
+    storage_target: Rc<Cell<f64>>,
+    cpu_area: DrawingArea,
+    cpu_pct_lbl: Label,
+    cpu_history: Rc<RefCell<VecDeque<f64>>>,
+    cpu_display_last: Rc<Cell<f64>>,
+    cpu_target_last: Rc<Cell<f64>>,
     sampler: Rc<RefCell<SamplerState>>,
     anim_source: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
 impl ResourceWidgetBox {
     pub fn new() -> Self {
-        let root = gtk4::Box::new(Orientation::Horizontal, 8);
+        let root = gtk4::Box::new(Orientation::Horizontal, 12);
         root.add_css_class("oneos-res-row");
-        root.set_homogeneous(true);
         root.set_hexpand(true);
         root.set_vexpand(true);
         root.set_halign(Align::Fill);
         root.set_valign(Align::Center);
 
-        let (cpu_col, cpu_gauge, cpu_sub) = RadialGauge::new("CPU", "Load");
-        let (ram_col, ram_gauge, ram_sub) = RadialGauge::new("RAM", "0.0/0G");
-        let (net_col, net_gauge, net_sub) = RadialGauge::new("NET", "↑ 0B/s");
+        // --- 1. RAM Column Bar + Free/Used Stats ---
+        let ram_cur = Rc::new(Cell::new(0.0f64));
+        let ram_target = Rc::new(Cell::new(0.0f64));
+        let ram_area = DrawingArea::builder()
+            .content_width(RAM_BAR_W)
+            .content_height(RAM_BAR_H)
+            .halign(Align::Start)
+            .valign(Align::End)
+            .can_target(false)
+            .build();
+        let rc_draw = Rc::clone(&ram_cur);
+        ram_area.set_draw_func(move |_, cr, w, h| {
+            draw_ram_tank(cr, w as f64, h as f64, rc_draw.get());
+        });
 
-        root.append(&cpu_col);
+        let ram_title = Label::new(Some("RAM"));
+        ram_title.add_css_class("oneos-res-title");
+        ram_title.set_halign(Align::Start);
+
+        let ram_free_lbl = Label::new(Some("Free: —"));
+        ram_free_lbl.add_css_class("oneos-res-kv");
+        ram_free_lbl.set_halign(Align::Start);
+
+        let ram_used_lbl = Label::new(Some("Used: —"));
+        ram_used_lbl.add_css_class("oneos-res-kv");
+        ram_used_lbl.set_halign(Align::Start);
+
+        let make_legend = |cls: &str, text: &str| {
+            let dot = gtk4::Box::new(Orientation::Vertical, 0);
+            dot.add_css_class("oneos-res-legend-dot");
+            dot.add_css_class(cls);
+            dot.set_valign(Align::Center);
+            let lbl = Label::new(Some(text));
+            lbl.add_css_class("oneos-res-legend-text");
+            let b = gtk4::Box::new(Orientation::Horizontal, 4);
+            b.set_valign(Align::Center);
+            b.append(&dot);
+            b.append(&lbl);
+            b
+        };
+
+        let ram_stats = gtk4::Box::new(Orientation::Vertical, 3);
+        ram_stats.set_valign(Align::End);
+        ram_stats.set_margin_bottom(2);
+        ram_stats.append(&ram_free_lbl);
+        ram_stats.append(&ram_used_lbl);
+
+        let ram_body = gtk4::Box::new(Orientation::Horizontal, 8);
+        ram_body.set_valign(Align::Center);
+        ram_body.append(&ram_area);
+        ram_body.append(&ram_stats);
+
+        let ram_legend = gtk4::Box::new(Orientation::Horizontal, 10);
+        ram_legend.set_margin_top(2);
+        ram_legend.append(&make_legend("is-used", "Used"));
+        ram_legend.append(&make_legend("is-free", "Free"));
+
+        let ram_col = gtk4::Box::new(Orientation::Vertical, 4);
+        ram_col.set_valign(Align::Center);
+        ram_col.append(&ram_title);
+        ram_col.append(&ram_body);
+        ram_col.append(&ram_legend);
+
+        // --- 2. Storage Semicircular Arc Gauge ---
+        let storage_cur = Rc::new(Cell::new(0.0f64));
+        let storage_target = Rc::new(Cell::new(0.0f64));
+        let storage_area = DrawingArea::builder()
+            .content_width(STORAGE_ARC_W)
+            .content_height(STORAGE_ARC_H)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .can_target(false)
+            .build();
+        let sc_draw = Rc::clone(&storage_cur);
+        storage_area.set_draw_func(move |_, cr, w, h| {
+            draw_storage_arc(cr, w as f64, h as f64, sc_draw.get());
+        });
+
+        let storage_title_lbl = Label::new(Some("Storage"));
+        storage_title_lbl.add_css_class("oneos-res-title");
+        storage_title_lbl.set_halign(Align::Center);
+
+        let storage_pct_lbl = Label::new(Some("0%"));
+        storage_pct_lbl.add_css_class("oneos-res-pct");
+        storage_pct_lbl.set_halign(Align::Center);
+        storage_pct_lbl.set_valign(Align::End);
+        storage_pct_lbl.set_margin_bottom(10);
+        storage_pct_lbl.set_can_target(false);
+
+        let storage_overlay = Overlay::new();
+        storage_overlay.set_size_request(STORAGE_ARC_W, STORAGE_ARC_H);
+        storage_overlay.set_halign(Align::Center);
+        storage_overlay.set_valign(Align::Center);
+        storage_overlay.set_child(Some(&storage_area));
+        storage_overlay.add_overlay(&storage_pct_lbl);
+
+        let storage_sub_lbl = Label::new(Some("0 / 0 GB"));
+        storage_sub_lbl.add_css_class("oneos-res-sub");
+        storage_sub_lbl.set_halign(Align::Center);
+
+        let storage_col = gtk4::Box::new(Orientation::Vertical, 2);
+        storage_col.set_valign(Align::Center);
+        storage_col.set_halign(Align::Center);
+        storage_col.append(&storage_title_lbl);
+        storage_col.append(&storage_overlay);
+        storage_col.append(&storage_sub_lbl);
+
+        // --- 3. Processor Real-Time Scrolling Area Chart ---
+        let mut init_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
+        for _ in 0..CPU_HISTORY_LEN {
+            init_hist.push_back(0.0);
+        }
+        let cpu_history = Rc::new(RefCell::new(init_hist));
+        let cpu_display_last = Rc::new(Cell::new(0.0f64));
+        let cpu_target_last = Rc::new(Cell::new(0.0f64));
+
+        let cpu_area = DrawingArea::builder()
+            .content_width(CPU_CHART_W)
+            .content_height(CPU_CHART_H)
+            .hexpand(true)
+            .halign(Align::Fill)
+            .valign(Align::Center)
+            .can_target(false)
+            .build();
+        let hist_draw = Rc::clone(&cpu_history);
+        cpu_area.set_draw_func(move |_, cr, w, h| {
+            draw_cpu_chart(cr, w as f64, h as f64, &hist_draw.borrow());
+        });
+
+        let cpu_title = Label::new(Some("Processor"));
+        cpu_title.add_css_class("oneos-res-title");
+        cpu_title.set_halign(Align::Start);
+        cpu_title.set_hexpand(true);
+
+        let cpu_pct_lbl = Label::new(Some("0%"));
+        cpu_pct_lbl.add_css_class("oneos-res-sub");
+        cpu_pct_lbl.set_halign(Align::End);
+
+        let cpu_hdr = gtk4::Box::new(Orientation::Horizontal, 6);
+        cpu_hdr.append(&cpu_title);
+        cpu_hdr.append(&cpu_pct_lbl);
+
+        let cpu_col = gtk4::Box::new(Orientation::Vertical, 4);
+        cpu_col.set_hexpand(true);
+        cpu_col.set_valign(Align::Center);
+        cpu_col.append(&cpu_hdr);
+        cpu_col.append(&cpu_area);
+
         root.append(&ram_col);
-        root.append(&net_col);
+        root.append(&storage_col);
+        root.append(&cpu_col);
 
-        let (rx0, tx0) = read_net_totals();
+        let initial_storage = read_root_storage();
         let sampler = Rc::new(RefCell::new(SamplerState {
             cpu_prev: read_cpu_sample(),
-            net_prev: NetSample {
-                rx_bytes: rx0,
-                tx_bytes: tx0,
-                at: Some(Instant::now()),
-            },
+            last_storage_at: Some(Instant::now()),
+            storage: initial_storage,
         }));
 
         let this = Self {
             root,
-            cpu_gauge,
-            cpu_sub,
-            ram_gauge,
-            ram_sub,
-            net_gauge,
-            net_sub,
+            ram_area,
+            ram_free_lbl,
+            ram_used_lbl,
+            ram_cur,
+            ram_target,
+            storage_area,
+            storage_title_lbl,
+            storage_pct_lbl,
+            storage_sub_lbl,
+            storage_cur,
+            storage_target,
+            cpu_area,
+            cpu_pct_lbl,
+            cpu_history,
+            cpu_display_last,
+            cpu_target_last,
             sampler,
             anim_source: Rc::new(RefCell::new(None)),
         };
         this.refresh();
         this
-    }
-
-    fn ensure_anim_timer(&self) {
-        if self.anim_source.borrow().is_some() {
-            return;
-        }
-        let me = self.clone();
-        let src_ref = Rc::clone(&self.anim_source);
-        let id = glib::timeout_add_local(Duration::from_millis(16), move || {
-            let m1 = me.cpu_gauge.step_anim();
-            let m2 = me.ram_gauge.step_anim();
-            let m3 = me.net_gauge.step_anim();
-            if m1 || m2 || m3 {
-                glib::ControlFlow::Continue
-            } else {
-                src_ref.borrow_mut().take();
-                glib::ControlFlow::Break
-            }
-        });
-        *self.anim_source.borrow_mut() = Some(id);
     }
 
     pub fn widget(&self) -> &gtk4::Box {
@@ -391,9 +560,66 @@ impl ResourceWidgetBox {
     }
 
     pub fn queue_redraw(&self) {
-        self.cpu_gauge.queue_redraw();
-        self.ram_gauge.queue_redraw();
-        self.net_gauge.queue_redraw();
+        self.ram_area.queue_draw();
+        self.storage_area.queue_draw();
+        self.cpu_area.queue_draw();
+    }
+
+    fn ensure_anim_timer(&self) {
+        if self.anim_source.borrow().is_some() {
+            return;
+        }
+        let me = self.clone();
+        let src_ref = Rc::clone(&self.anim_source);
+        let id = glib::timeout_add_local(Duration::from_millis(16), move || {
+            let mut moving = false;
+
+            let rc = me.ram_cur.get();
+            let rt = me.ram_target.get();
+            if (rt - rc).abs() > 0.0015 {
+                me.ram_cur.set(rc + (rt - rc) * 0.20);
+                me.ram_area.queue_draw();
+                moving = true;
+            } else {
+                me.ram_cur.set(rt);
+            }
+
+            let sc = me.storage_cur.get();
+            let st = me.storage_target.get();
+            if (st - sc).abs() > 0.0015 {
+                me.storage_cur.set(sc + (st - sc) * 0.16);
+                me.storage_area.queue_draw();
+                moving = true;
+            } else {
+                me.storage_cur.set(st);
+            }
+
+            let cc = me.cpu_display_last.get();
+            let ct = me.cpu_target_last.get();
+            if (ct - cc).abs() > 0.002 {
+                let next = cc + (ct - cc) * 0.22;
+                me.cpu_display_last.set(next);
+                if let Some(back) = me.cpu_history.borrow_mut().back_mut() {
+                    *back = next;
+                }
+                me.cpu_area.queue_draw();
+                moving = true;
+            } else {
+                me.cpu_display_last.set(ct);
+                if let Some(back) = me.cpu_history.borrow_mut().back_mut() {
+                    *back = ct;
+                }
+            }
+
+            if moving {
+                glib::ControlFlow::Continue
+            } else {
+                src_ref.borrow_mut().take();
+                me.queue_redraw();
+                glib::ControlFlow::Break
+            }
+        });
+        *self.anim_source.borrow_mut() = Some(id);
     }
 
     fn refresh(&self) {
@@ -413,58 +639,55 @@ impl ResourceWidgetBox {
                 0.0
             };
             st.cpu_prev = Some(cur);
-            frac
+            frac.clamp(0.0, 1.0)
         } else {
             0.0
         };
         let cpu_pct = (cpu_frac * 100.0).round() as u32;
-        let mut animate = self
-            .cpu_gauge
-            .set_target(cpu_frac, 0.0, &format!("{cpu_pct}%"));
-        self.cpu_sub.set_text(if cpu_pct >= 80 {
-            "High"
-        } else if cpu_pct >= 40 {
-            "Active"
-        } else {
-            "Load"
-        });
+        self.cpu_pct_lbl.set_text(&format!("{cpu_pct}%"));
+        let prev_val = {
+            let mut h = self.cpu_history.borrow_mut();
+            let pv = self.cpu_target_last.get();
+            if let Some(back) = h.back_mut() {
+                *back = pv;
+            }
+            if h.len() >= CPU_HISTORY_LEN {
+                h.pop_front();
+            }
+            h.push_back(pv);
+            pv
+        };
+        self.cpu_display_last.set(prev_val);
+        self.cpu_target_last.set(cpu_frac);
 
         // RAM
-        let (ram_frac, ram_txt) = read_mem_usage();
-        let ram_pct = (ram_frac * 100.0).round() as u32;
-        animate |= self
-            .ram_gauge
-            .set_target(ram_frac, 0.0, &format!("{ram_pct}%"));
-        self.ram_sub.set_text(&ram_txt);
+        let (ram_frac, free_gb, used_gb, _total_gb) = read_mem_usage();
+        self.ram_target.set(ram_frac.clamp(0.0, 1.0));
+        self.ram_free_lbl
+            .set_text(&format!("Free: {}", format_gb_short(free_gb)));
+        self.ram_used_lbl
+            .set_text(&format!("Used: {}", format_gb_short(used_gb)));
 
-        // Internet / network speed
-        let now = Instant::now();
-        let (rx_now, tx_now) = read_net_totals();
-        let (rx_bps, tx_bps) = if let Some(prev_at) = st.net_prev.at {
-            let elapsed = now.duration_since(prev_at).as_secs_f64().max(0.1);
-            let rx_d = rx_now.saturating_sub(st.net_prev.rx_bytes) as f64 / elapsed;
-            let tx_d = tx_now.saturating_sub(st.net_prev.tx_bytes) as f64 / elapsed;
-            (rx_d, tx_d)
-        } else {
-            (0.0, 0.0)
-        };
-        st.net_prev = NetSample {
-            rx_bytes: rx_now,
-            tx_bytes: tx_now,
-            at: Some(now),
-        };
-
-        let rx_label = format_compact_rate(rx_bps);
-        let tx_label = format_compact_rate(tx_bps);
-        animate |= self.net_gauge.set_target(
-            net_rate_fraction(rx_bps),
-            net_rate_fraction(tx_bps),
-            &rx_label,
-        );
-        self.net_sub.set_text(&format!("↑ {tx_label}/s"));
-        if animate {
-            self.ensure_anim_timer();
+        // Storage (refresh every 10s to keep idle overhead near zero)
+        let need_storage = st
+            .last_storage_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
+        if need_storage {
+            st.storage = read_root_storage();
+            st.last_storage_at = Some(Instant::now());
         }
-        let _ = self.cpu_gauge.overlay.is_visible();
+        let s = &st.storage;
+        self.storage_target.set(s.frac);
+        if s.total_gb > 0.0 {
+            self.storage_title_lbl
+                .set_text(&format!("Storage · {:.0}G", s.total_gb));
+            let spct = (s.frac * 100.0).round() as u32;
+            self.storage_pct_lbl.set_text(&format!("{spct}%"));
+            self.storage_sub_lbl
+                .set_text(&format!("Used {}", format_gb_short(s.used_gb)));
+        }
+
+        self.queue_redraw();
+        self.ensure_anim_timer();
     }
 }

@@ -1,11 +1,11 @@
-//! Right frosted desktop frame for OneOS Home — Unified 4-State Hero Card:
+//! Right hero frame inside the unified OneOS dashboard card:
 //!   1. Interactive / Call Notification (`actions.len() >= 2`, e.g. Answer / Decline)
 //!   2. Active MPRIS Media Player (EON Music / Chromium / Spotify)
-//!   3. Standard App / System Notification (e.g. Files — All files are copied)
-//!   4. Clean empty frosted glass frame when idle
+//!   3. Standard App / System Notification
+//!   4. Live Weather card (always available at the end of the vertical dot rail)
 //!
-//! Layout: 96×96 rounded left square visual + vertically & horizontally centered right content.
-//! Subtle corner switcher/dismiss controls appear only when needed.
+//! Layout: darker nested frosted card (`oneos-hero-inner-card`) + vertical pagination dots rail
+//! along the right edge (`oneos-hero-dots`), supporting click and vertical wheel scrolling.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -19,8 +19,9 @@ use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Button, ContentFit, EventSequenceState, GestureClick, Image, Label, Orientation,
-    Overflow, Overlay, Picture, Stack, StackTransitionType, pango,
+    Align, Button, ContentFit, EventControllerScroll, EventControllerScrollFlags,
+    EventSequenceState, GestureClick, Image, Label, Orientation, Overflow, Overlay, Picture,
+    Stack, StackTransitionType, pango,
 };
 
 use crate::mpris::{self, MediaState};
@@ -28,7 +29,8 @@ use crate::notif_dbus::{self, NotifItem};
 use crate::weather::{self, WeatherState};
 
 const MAX_NOTIFS: usize = 30;
-const HERO_VISUAL_SIZE: i32 = 96;
+const HERO_VISUAL_SIZE: i32 = 92;
+const MAX_VISIBLE_DOTS: usize = 6;
 
 fn load_square_cover_texture(path: &str, size: i32) -> Option<Texture> {
     let pb = Pixbuf::from_file(path).ok()?;
@@ -51,14 +53,11 @@ enum HeroItem {
 
 #[derive(Clone)]
 pub struct RightFrameBox {
-    root: Overlay,
+    root: gtk4::Box,
     content_stack: Stack,
     slot_flip: Rc<Cell<bool>>,
-    corner_bar: gtk4::Box,
-    prev_btn: Button,
-    counter_lbl: Label,
-    next_btn: Button,
     dismiss_btn: Button,
+    dots_box: gtk4::Box,
     notifs: Rc<RefCell<Vec<NotifItem>>>,
     media: Rc<RefCell<Option<MediaState>>>,
     weather: Rc<RefCell<Option<WeatherState>>>,
@@ -83,51 +82,44 @@ impl RightFrameBox {
         content_stack.set_transition_duration(240);
         content_stack.set_transition_type(StackTransitionType::Crossfade);
 
-        let make_corner_icon = |icon: &str, tip: &str| {
-            let ic = Image::from_icon_name(icon);
-            ic.set_pixel_size(12);
-            let b = Button::builder()
-                .child(&ic)
-                .tooltip_text(tip)
-                .has_frame(false)
-                .build();
-            b.add_css_class("oneos-hero-corner-btn");
-            b
-        };
+        let dismiss_ic = Image::from_icon_name("window-close-symbolic");
+        dismiss_ic.set_pixel_size(12);
+        let dismiss_btn = Button::builder()
+            .child(&dismiss_ic)
+            .tooltip_text("Dismiss")
+            .has_frame(false)
+            .halign(Align::End)
+            .valign(Align::Start)
+            .build();
+        dismiss_btn.add_css_class("oneos-hero-corner-btn");
+        dismiss_btn.set_visible(false);
 
-        let prev_btn = make_corner_icon("go-previous-symbolic", "Previous");
-        let next_btn = make_corner_icon("go-next-symbolic", "Next");
-        let dismiss_btn = make_corner_icon("window-close-symbolic", "Dismiss");
+        let card_overlay = Overlay::new();
+        card_overlay.add_css_class("oneos-hero-inner-card");
+        card_overlay.set_hexpand(true);
+        card_overlay.set_vexpand(true);
+        card_overlay.set_child(Some(&content_stack));
+        card_overlay.add_overlay(&dismiss_btn);
 
-        let counter_lbl = Label::new(Some("1/1"));
-        counter_lbl.add_css_class("oneos-hero-counter");
-        counter_lbl.set_valign(Align::Center);
+        let dots_box = gtk4::Box::new(Orientation::Vertical, 7);
+        dots_box.add_css_class("oneos-hero-dots");
+        dots_box.set_halign(Align::Center);
+        dots_box.set_valign(Align::Center);
+        dots_box.set_visible(false);
 
-        let corner_bar = gtk4::Box::new(Orientation::Horizontal, 2);
-        corner_bar.add_css_class("oneos-hero-corner-bar");
-        corner_bar.set_halign(Align::End);
-        corner_bar.set_valign(Align::Start);
-        corner_bar.set_visible(false);
-        corner_bar.append(&prev_btn);
-        corner_bar.append(&counter_lbl);
-        corner_bar.append(&next_btn);
-        corner_bar.append(&dismiss_btn);
-
-        let root = Overlay::new();
+        let root = gtk4::Box::new(Orientation::Horizontal, 8);
         root.set_hexpand(true);
         root.set_vexpand(true);
-        root.set_child(Some(&content_stack));
-        root.add_overlay(&corner_bar);
+        root.set_valign(Align::Fill);
+        root.append(&card_overlay);
+        root.append(&dots_box);
 
         let this = Self {
             root,
             content_stack,
             slot_flip: Rc::new(Cell::new(false)),
-            corner_bar,
-            prev_btn,
-            counter_lbl,
-            next_btn,
             dismiss_btn,
+            dots_box,
             notifs: Rc::new(RefCell::new(Vec::new())),
             media: Rc::new(RefCell::new(None)),
             weather: Rc::new(RefCell::new(None)),
@@ -136,26 +128,6 @@ impl RightFrameBox {
             tracker,
             latest_wins,
         };
-
-        let me_p = this.clone();
-        this.prev_btn.connect_clicked(move |_| {
-            let len = me_p.items().len();
-            if len > 1 {
-                let cur = me_p.active_index.get().min(len - 1);
-                me_p.active_index.set((cur + len - 1) % len);
-                me_p.render_with_transition(true, StackTransitionType::SlideRight);
-            }
-        });
-
-        let me_n = this.clone();
-        this.next_btn.connect_clicked(move |_| {
-            let len = me_n.items().len();
-            if len > 1 {
-                let cur = me_n.active_index.get().min(len - 1);
-                me_n.active_index.set((cur + 1) % len);
-                me_n.render_with_transition(true, StackTransitionType::SlideLeft);
-            }
-        });
 
         let me_d = this.clone();
         this.dismiss_btn.connect_clicked(move |_| {
@@ -166,12 +138,31 @@ impl RightFrameBox {
             }
         });
 
+        let scroll = EventControllerScroll::new(EventControllerScrollFlags::VERTICAL);
+        let me_s = this.clone();
+        scroll.connect_scroll(move |_, _, dy| {
+            let len = me_s.items().len();
+            if len > 1 {
+                let cur = me_s.active_index.get().min(len - 1);
+                if dy > 0.0 {
+                    me_s.active_index.set((cur + 1) % len);
+                    me_s.render_with_transition(true, StackTransitionType::SlideUp);
+                } else if dy < 0.0 {
+                    me_s.active_index.set((cur + len - 1) % len);
+                    me_s.render_with_transition(true, StackTransitionType::SlideDown);
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        card_overlay.add_controller(scroll);
+
         this.refresh_media();
         this.render(true);
         this
     }
 
-    pub fn widget(&self) -> &Overlay {
+    pub fn widget(&self) -> &gtk4::Box {
         &self.root
     }
 
@@ -230,12 +221,57 @@ impl RightFrameBox {
         if let Some(m) = self.media.borrow().clone() {
             out.push(HeroItem::Media(m));
         }
-        if out.is_empty()
-            && let Some(w) = self.weather.borrow().clone()
-        {
+        if let Some(w) = self.weather.borrow().clone() {
             out.push(HeroItem::Weather(w));
         }
         out
+    }
+
+    fn rebuild_dots(&self, total: usize, active_idx: usize) {
+        while let Some(child) = self.dots_box.first_child() {
+            self.dots_box.remove(&child);
+        }
+        let show = total > 1;
+        self.dots_box.set_visible(show);
+        if !show {
+            return;
+        }
+        let shown = total.min(MAX_VISIBLE_DOTS);
+        let active_dot = if total <= MAX_VISIBLE_DOTS {
+            active_idx
+        } else {
+            ((active_idx * (shown - 1)) / (total - 1)).min(shown - 1)
+        };
+        for i in 0..shown {
+            let target_idx = if total <= MAX_VISIBLE_DOTS {
+                i
+            } else {
+                (i * (total - 1)) / (shown - 1)
+            };
+            let dot = Button::new();
+            dot.set_has_frame(false);
+            dot.add_css_class("oneos-hero-dot");
+            if i == active_dot {
+                dot.add_css_class("is-active");
+            }
+            dot.set_halign(Align::Center);
+            dot.set_valign(Align::Center);
+            let me = self.clone();
+            dot.connect_clicked(move |_| {
+                let cur = me.active_index.get();
+                if cur == target_idx {
+                    return;
+                }
+                let tr = if target_idx > cur {
+                    StackTransitionType::SlideUp
+                } else {
+                    StackTransitionType::SlideDown
+                };
+                me.active_index.set(target_idx);
+                me.render_with_transition(true, tr);
+            });
+            self.dots_box.append(&dot);
+        }
     }
 
     fn refresh_media(&self) {
@@ -340,7 +376,8 @@ impl RightFrameBox {
             *self.rendered_key.borrow_mut() = "idle".to_string();
             let empty_page = Self::make_page_box();
             self.push_page(&empty_page, StackTransitionType::Crossfade);
-            self.corner_bar.set_visible(false);
+            self.dismiss_btn.set_visible(false);
+            self.dots_box.set_visible(false);
             return;
         }
 
@@ -353,17 +390,10 @@ impl RightFrameBox {
         }
         *self.rendered_key.borrow_mut() = key;
 
-        // Update subtle top-right corner bar
-        let show_nav = total > 1;
+        // Update dismiss button and vertical pagination dots rail
         let show_dismiss = matches!(active, HeroItem::Notif(_));
-        self.prev_btn.set_visible(show_nav);
-        self.counter_lbl.set_visible(show_nav);
-        self.next_btn.set_visible(show_nav);
         self.dismiss_btn.set_visible(show_dismiss);
-        if show_nav {
-            self.counter_lbl.set_text(&format!("{}/{}", idx + 1, total));
-        }
-        self.corner_bar.set_visible(show_nav || show_dismiss);
+        self.rebuild_dots(total, idx);
 
         let page = Self::make_page_box();
         match active {

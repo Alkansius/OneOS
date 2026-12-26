@@ -84,17 +84,28 @@ button.oneos-drives-btn.has-drives .oneos-status-icon {
     color: @eon_accent_bright;
 }
 
+button.oneos-power-btn {
+    min-width: 26px;
+    min-height: 24px;
+    padding: 2px 5px;
+    margin: -2px 0 -2px 2px;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
 button.oneos-power-btn:hover {
-    background-color: rgba(220, 68, 68, 0.26);
+    background-color: rgba(220, 68, 68, 0.30);
+    border-color: rgba(248, 113, 113, 0.45);
 }
 
 button.oneos-power-btn:hover .oneos-status-icon {
-    color: #fca5a5;
+    color: #fecaca;
 }
 
-/* Center desktop stage: 2 pinned EON OS frosted widget frames above scrollable 7-col app grid */
+/* Center desktop stage: unified top dashboard card above unified frosted 7-col app grid panel */
 .oneos-center-stage {
-    padding: 84px 32px 16px 32px;
+    padding: 74px 28px 16px 28px;
     transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -102,38 +113,48 @@ button.oneos-power-btn:hover .oneos-status-icon {
     opacity: 0.0;
 }
 
-.oneos-widgets-grid {
-    margin-bottom: 15px;
-}
-
-.oneos-widget-card {
-    min-height: 118px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background-color: rgba(16, 26, 34, 0.44);
+.oneos-dashboard-card {
+    min-height: 128px;
+    margin-bottom: 22px;
+    padding: 10px 12px 10px 14px;
+    border-radius: 10px;
+    background-color: rgba(10, 15, 20, 0.56);
     background-image: linear-gradient(
         135deg,
-        rgba(255, 255, 255, 0.08) 0%,
-        rgba(14, 22, 32, 0.18) 100%
+        rgba(255, 255, 255, 0.06) 0%,
+        rgba(8, 14, 20, 0.22) 100%
     );
-    border: 1px solid rgba(255, 255, 255, 0.20);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
     transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.oneos-widget-card:hover {
-    background-color: rgba(20, 32, 42, 0.52);
-    border-color: rgba(255, 255, 255, 0.28);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
+.oneos-dashboard-card:hover {
+    background-color: rgba(14, 21, 28, 0.62);
+    border-color: rgba(255, 255, 255, 0.20);
 }
 
-/* Left widget frame: EON OS radial system resource monitors */
+/* Left telemetry charts inside unified dashboard card */
 .oneos-res-row {
-    padding: 2px 2px;
+    padding: 2px 4px;
 }
 
-.oneos-res-value {
-    font-size: 12px;
+.oneos-res-title {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: rgba(241, 245, 249, 0.90);
+    letter-spacing: 0.02em;
+}
+
+.oneos-res-kv {
+    font-size: 9.5px;
+    font-weight: 500;
+    color: rgba(226, 232, 240, 0.84);
+    font-feature-settings: "tnum";
+}
+
+.oneos-res-pct {
+    font-size: 11px;
     font-weight: 700;
     color: #f8fafc;
     font-feature-settings: "tnum";
@@ -141,19 +162,53 @@ button.oneos-power-btn:hover .oneos-status-icon {
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
 }
 
-.oneos-res-label {
-    font-size: 10.5px;
-    font-weight: 600;
-    color: rgba(241, 245, 249, 0.90);
-    letter-spacing: 0.04em;
-    margin-top: 2px;
-}
-
 .oneos-res-sub {
-    font-size: 9.5px;
+    font-size: 9px;
     font-weight: 500;
     color: rgba(148, 163, 184, 0.88);
     font-feature-settings: "tnum";
+}
+
+.oneos-res-legend-dot {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 999px;
+}
+
+.oneos-res-legend-dot.is-used {
+    background-color: @eon_accent_bright;
+}
+
+.oneos-res-legend-dot.is-free {
+    background-color: rgba(148, 163, 184, 0.48);
+}
+
+.oneos-res-legend-text {
+    font-size: 8.5px;
+    font-weight: 500;
+    color: rgba(148, 163, 184, 0.80);
+}
+
+/* Unified frosted dark-glass container around the 7-column app grid */
+.oneos-apps-panel {
+    border-radius: 10px;
+    background-color: rgba(10, 15, 20, 0.42);
+    background-image: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.04) 0%,
+        rgba(6, 10, 16, 0.14) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+    padding: 18px 22px 12px 22px;
+}
+
+.oneos-center-stage.is-split-picker .oneos-apps-panel {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
 }
 
 .oneos-home-scroll,
@@ -310,9 +365,50 @@ scrollbar > range > trough > slider:hover {
     background-color: @eon_accent;
 }
 
-/* Right widget frame: Unified 4-state hero card (Call / MPRIS Media / Notification / Idle) */
+/* Nested darker hero card inside the unified dashboard container */
+.oneos-hero-inner-card {
+    border-radius: 8px;
+    background-color: rgba(6, 11, 16, 0.62);
+    background-image: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.04) 0%,
+        rgba(8, 22, 26, 0.24) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 10px 14px;
+}
+
+.oneos-hero-dots {
+    padding: 4px 2px;
+}
+
+button.oneos-hero-dot {
+    min-width: 7px;
+    min-height: 7px;
+    padding: 0;
+    margin: 0;
+    border-radius: 999px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.34);
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.oneos-hero-dot:hover {
+    background-color: rgba(255, 255, 255, 0.68);
+    transform: scale(1.25);
+}
+
+button.oneos-hero-dot.is-active {
+    background-color: @eon_accent_bright;
+    box-shadow: 0 0 8px @eon_accent_hover;
+    transform: scale(1.22);
+}
+
+/* Right widget frame: Unified 4-state hero card (Call / MPRIS Media / Notification / Weather) */
 .oneos-hero-visual {
-    border-radius: 4px;
+    border-radius: 6px;
     background-color: rgba(14, 22, 32, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.08);
 }
