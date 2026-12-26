@@ -1,10 +1,10 @@
 //! OneOS desktop system telemetry panel matching the unified dark-glass dashboard layout:
 //!   1. RAM vertical rounded bar + `Free:` / `Used:` stats
 //!   2. Storage semicircular arch gauge (`df -kP /`, cached every 10s)
-//!   3. Processor real-time scrolling area chart (rolling 40-sample history)
+//!   3. Processor & GPU real-time scrolling area charts (rolling 40-sample history)
 //!
-//! Zero-fork Linux `/proc` sampling every 1s with self-stopping 60fps ease-out animations
-//! (0% idle CPU once values settle).
+//! Zero-fork Linux `/proc` and `/sys/class/drm` sampling every 1s with self-stopping
+//! 60fps ease-out animations (0% idle CPU once values settle).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -25,8 +25,8 @@ const RAM_BAR_W: i32 = 30;
 const RAM_BAR_H: i32 = 66;
 const STORAGE_ARC_W: i32 = 78;
 const STORAGE_ARC_H: i32 = 58;
-const CPU_CHART_W: i32 = 148;
-const CPU_CHART_H: i32 = 68;
+const SPARK_CHART_W: i32 = 148;
+const SPARK_CHART_H: i32 = 38;
 
 #[derive(Clone, Copy, Default)]
 struct CpuSample {
@@ -45,6 +45,55 @@ struct SamplerState {
     cpu_prev: Option<CpuSample>,
     last_storage_at: Option<Instant>,
     storage: StorageSnapshot,
+}
+
+fn read_f64_file(path: &std::path::Path) -> Option<f64> {
+    fs::read_to_string(path).ok()?.trim().parse::<f64>().ok()
+}
+
+/// Multi-vendor zero-fork GPU load reader:
+///   1. AMD `amdgpu` / modern DRM: `/sys/class/drm/card*/device/gpu_busy_percent`
+///   2. Intel `i915` / `xe` fallback: frequency scaling ratio `(cur - min) / (max - min)`
+fn read_gpu_usage() -> f64 {
+    let Ok(rd) = fs::read_dir("/sys/class/drm") else {
+        return 0.0;
+    };
+    let mut best_busy: Option<f64> = None;
+    let mut best_freq_ratio: Option<f64> = None;
+    for entry in rd.flatten() {
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        if !name_s.starts_with("card") || name_s.contains('-') {
+            continue;
+        }
+        let card_dir = entry.path();
+        if let Some(pct) = read_f64_file(&card_dir.join("device/gpu_busy_percent")) {
+            let frac = (pct / 100.0).clamp(0.0, 1.0);
+            best_busy = Some(best_busy.map_or(frac, |prev| prev.max(frac)));
+            continue;
+        }
+        let freq_sets = [
+            (
+                "gt/gt0/rps_cur_freq_mhz",
+                "gt/gt0/rps_min_freq_mhz",
+                "gt/gt0/rps_RP0_freq_mhz",
+            ),
+            ("gt_cur_freq_mhz", "gt_min_freq_mhz", "gt_max_freq_mhz"),
+        ];
+        for (cur_p, min_p, max_p) in freq_sets {
+            if let (Some(cur), Some(min), Some(max)) = (
+                read_f64_file(&card_dir.join(cur_p)),
+                read_f64_file(&card_dir.join(min_p)),
+                read_f64_file(&card_dir.join(max_p)),
+            ) && max > min
+            {
+                let ratio = ((cur - min) / (max - min)).clamp(0.0, 1.0);
+                best_freq_ratio = Some(best_freq_ratio.map_or(ratio, |prev| prev.max(ratio)));
+                break;
+            }
+        }
+    }
+    best_busy.or(best_freq_ratio).unwrap_or(0.0)
 }
 
 fn read_cpu_sample() -> Option<CpuSample> {
@@ -241,21 +290,27 @@ fn draw_storage_arc(cr: &Context, w: f64, h: f64, frac: f64) {
     }
 }
 
-fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
+fn draw_area_chart(
+    cr: &Context,
+    w: f64,
+    h: f64,
+    history: &VecDeque<f64>,
+    fill_rgb: (f64, f64, f64),
+    stroke_rgb: (f64, f64, f64),
+) {
     cr.set_antialias(Antialias::Best);
     cr.set_line_join(LineJoin::Round);
     cr.set_line_cap(LineCap::Round);
 
-    let pal = accent::current_accent();
-    let (ar, ag, ab) = pal.rgb;
-    let (br, bg, bb) = pal.bright_rgb;
+    let (ar, ag, ab) = fill_rgb;
+    let (br, bg, bb) = stroke_rgb;
 
     let left_pad = 18.0;
-    let top_pad = 4.0;
+    let top_pad = 3.0;
     let right_pad = 2.0;
-    let bot_pad = 4.0;
+    let bot_pad = 3.0;
     let pw = (w - left_pad - right_pad).max(10.0);
-    let ph = (h - top_pad - bot_pad).max(10.0);
+    let ph = (h - top_pad - bot_pad).max(8.0);
 
     // Subtle Y-axis labels & horizontal gridlines
     cr.select_font_face(
@@ -263,8 +318,8 @@ fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
         gtk4::cairo::FontSlant::Normal,
         gtk4::cairo::FontWeight::Normal,
     );
-    cr.set_font_size(7.0);
-    for pct in [100, 80, 60, 40, 20] {
+    cr.set_font_size(6.5);
+    for pct in [100, 50] {
         let frac = pct as f64 / 100.0;
         let y = top_pad + ph * (1.0 - frac);
 
@@ -277,7 +332,7 @@ fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
         cr.set_source_rgba(203.0 / 255.0, 213.0 / 255.0, 225.0 / 255.0, 0.48);
         let txt = format!("{pct}");
         let tx = if pct >= 100 { 0.0 } else { 4.5 };
-        cr.move_to(tx, y + 2.4);
+        cr.move_to(tx, y + 2.2);
         let _ = cr.show_text(&txt);
     }
 
@@ -296,7 +351,7 @@ fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
     let n = history.len();
     let step_x = pw / (n.saturating_sub(1).max(1) as f64);
 
-    // Filled cyan gradient area under curve
+    // Filled gradient area under curve
     cr.new_path();
     let base_y = top_pad + ph;
     cr.move_to(left_pad, base_y);
@@ -309,8 +364,8 @@ fn draw_cpu_chart(cr: &Context, w: f64, h: f64, history: &VecDeque<f64>) {
     cr.close_path();
 
     let fill = LinearGradient::new(0.0, top_pad, 0.0, base_y);
-    fill.add_color_stop_rgba(0.0, br, bg, bb, 0.56);
-    fill.add_color_stop_rgba(0.65, ar, ag, ab, 0.24);
+    fill.add_color_stop_rgba(0.0, br, bg, bb, 0.54);
+    fill.add_color_stop_rgba(0.65, ar, ag, ab, 0.22);
     fill.add_color_stop_rgba(1.0, ar, ag, ab, 0.02);
     let _ = cr.set_source(&fill);
     let _ = cr.fill();
@@ -350,6 +405,11 @@ pub struct ResourceWidgetBox {
     cpu_history: Rc<RefCell<VecDeque<f64>>>,
     cpu_display_last: Rc<Cell<f64>>,
     cpu_target_last: Rc<Cell<f64>>,
+    gpu_area: DrawingArea,
+    gpu_pct_lbl: Label,
+    gpu_history: Rc<RefCell<VecDeque<f64>>>,
+    gpu_display_last: Rc<Cell<f64>>,
+    gpu_target_last: Rc<Cell<f64>>,
     sampler: Rc<RefCell<SamplerState>>,
     anim_source: Rc<RefCell<Option<glib::SourceId>>>,
 }
@@ -470,26 +530,36 @@ impl ResourceWidgetBox {
         storage_col.append(&storage_overlay);
         storage_col.append(&storage_sub_lbl);
 
-        // --- 3. Processor Real-Time Scrolling Area Chart ---
-        let mut init_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
+        // --- 3. Stacked Processor + GPU Real-Time Scrolling Area Charts ---
+        let mut init_cpu_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
+        let mut init_gpu_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
         for _ in 0..CPU_HISTORY_LEN {
-            init_hist.push_back(0.0);
+            init_cpu_hist.push_back(0.0);
+            init_gpu_hist.push_back(0.0);
         }
-        let cpu_history = Rc::new(RefCell::new(init_hist));
+        let cpu_history = Rc::new(RefCell::new(init_cpu_hist));
         let cpu_display_last = Rc::new(Cell::new(0.0f64));
         let cpu_target_last = Rc::new(Cell::new(0.0f64));
 
         let cpu_area = DrawingArea::builder()
-            .content_width(CPU_CHART_W)
-            .content_height(CPU_CHART_H)
+            .content_width(SPARK_CHART_W)
+            .content_height(SPARK_CHART_H)
             .hexpand(true)
             .halign(Align::Fill)
             .valign(Align::Center)
             .can_target(false)
             .build();
-        let hist_draw = Rc::clone(&cpu_history);
+        let cpu_hist_draw = Rc::clone(&cpu_history);
         cpu_area.set_draw_func(move |_, cr, w, h| {
-            draw_cpu_chart(cr, w as f64, h as f64, &hist_draw.borrow());
+            let pal = accent::current_accent();
+            draw_area_chart(
+                cr,
+                w as f64,
+                h as f64,
+                &cpu_hist_draw.borrow(),
+                pal.rgb,
+                pal.bright_rgb,
+            );
         });
 
         let cpu_title = Label::new(Some("Processor"));
@@ -505,15 +575,62 @@ impl ResourceWidgetBox {
         cpu_hdr.append(&cpu_title);
         cpu_hdr.append(&cpu_pct_lbl);
 
-        let cpu_col = gtk4::Box::new(Orientation::Vertical, 4);
-        cpu_col.set_hexpand(true);
-        cpu_col.set_valign(Align::Center);
-        cpu_col.append(&cpu_hdr);
-        cpu_col.append(&cpu_area);
+        let cpu_block = gtk4::Box::new(Orientation::Vertical, 2);
+        cpu_block.set_hexpand(true);
+        cpu_block.append(&cpu_hdr);
+        cpu_block.append(&cpu_area);
+
+        let gpu_history = Rc::new(RefCell::new(init_gpu_hist));
+        let gpu_display_last = Rc::new(Cell::new(0.0f64));
+        let gpu_target_last = Rc::new(Cell::new(0.0f64));
+
+        let gpu_area = DrawingArea::builder()
+            .content_width(SPARK_CHART_W)
+            .content_height(SPARK_CHART_H)
+            .hexpand(true)
+            .halign(Align::Fill)
+            .valign(Align::Center)
+            .can_target(false)
+            .build();
+        let gpu_hist_draw = Rc::clone(&gpu_history);
+        gpu_area.set_draw_func(move |_, cr, w, h| {
+            draw_area_chart(
+                cr,
+                w as f64,
+                h as f64,
+                &gpu_hist_draw.borrow(),
+                (0.38, 0.72, 0.98),
+                (0.62, 0.86, 1.0),
+            );
+        });
+
+        let gpu_title = Label::new(Some("GPU"));
+        gpu_title.add_css_class("oneos-res-title");
+        gpu_title.set_halign(Align::Start);
+        gpu_title.set_hexpand(true);
+
+        let gpu_pct_lbl = Label::new(Some("0%"));
+        gpu_pct_lbl.add_css_class("oneos-res-sub");
+        gpu_pct_lbl.set_halign(Align::End);
+
+        let gpu_hdr = gtk4::Box::new(Orientation::Horizontal, 6);
+        gpu_hdr.append(&gpu_title);
+        gpu_hdr.append(&gpu_pct_lbl);
+
+        let gpu_block = gtk4::Box::new(Orientation::Vertical, 2);
+        gpu_block.set_hexpand(true);
+        gpu_block.append(&gpu_hdr);
+        gpu_block.append(&gpu_area);
+
+        let charts_col = gtk4::Box::new(Orientation::Vertical, 6);
+        charts_col.set_hexpand(true);
+        charts_col.set_valign(Align::Center);
+        charts_col.append(&cpu_block);
+        charts_col.append(&gpu_block);
 
         root.append(&ram_col);
         root.append(&storage_col);
-        root.append(&cpu_col);
+        root.append(&charts_col);
 
         let initial_storage = read_root_storage();
         let sampler = Rc::new(RefCell::new(SamplerState {
@@ -540,6 +657,11 @@ impl ResourceWidgetBox {
             cpu_history,
             cpu_display_last,
             cpu_target_last,
+            gpu_area,
+            gpu_pct_lbl,
+            gpu_history,
+            gpu_display_last,
+            gpu_target_last,
             sampler,
             anim_source: Rc::new(RefCell::new(None)),
         };
@@ -563,6 +685,7 @@ impl ResourceWidgetBox {
         self.ram_area.queue_draw();
         self.storage_area.queue_draw();
         self.cpu_area.queue_draw();
+        self.gpu_area.queue_draw();
     }
 
     fn ensure_anim_timer(&self) {
@@ -608,6 +731,23 @@ impl ResourceWidgetBox {
                 me.cpu_display_last.set(ct);
                 if let Some(back) = me.cpu_history.borrow_mut().back_mut() {
                     *back = ct;
+                }
+            }
+
+            let gc = me.gpu_display_last.get();
+            let gt = me.gpu_target_last.get();
+            if (gt - gc).abs() > 0.002 {
+                let next = gc + (gt - gc) * 0.22;
+                me.gpu_display_last.set(next);
+                if let Some(back) = me.gpu_history.borrow_mut().back_mut() {
+                    *back = next;
+                }
+                me.gpu_area.queue_draw();
+                moving = true;
+            } else {
+                me.gpu_display_last.set(gt);
+                if let Some(back) = me.gpu_history.borrow_mut().back_mut() {
+                    *back = gt;
                 }
             }
 
@@ -659,6 +799,25 @@ impl ResourceWidgetBox {
         };
         self.cpu_display_last.set(prev_val);
         self.cpu_target_last.set(cpu_frac);
+
+        // GPU (multi-vendor AMD amdgpu / Intel i915 & xe)
+        let gpu_frac = read_gpu_usage();
+        let gpu_pct = (gpu_frac * 100.0).round() as u32;
+        self.gpu_pct_lbl.set_text(&format!("{gpu_pct}%"));
+        let prev_gpu = {
+            let mut h = self.gpu_history.borrow_mut();
+            let pv = self.gpu_target_last.get();
+            if let Some(back) = h.back_mut() {
+                *back = pv;
+            }
+            if h.len() >= CPU_HISTORY_LEN {
+                h.pop_front();
+            }
+            h.push_back(pv);
+            pv
+        };
+        self.gpu_display_last.set(prev_gpu);
+        self.gpu_target_last.set(gpu_frac);
 
         // RAM
         let (ram_frac, free_gb, used_gb, _total_gb) = read_mem_usage();

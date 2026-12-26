@@ -8,20 +8,22 @@
 //! along the right edge (`oneos-hero-dots`), supporting click and vertical wheel scrolling.
 
 use std::cell::{Cell, RefCell};
+use std::f64::consts::PI;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eon_core::pins;
 use eon_core::toplevel::{ToplevelClient, ToplevelCmd, ToplevelInfo};
+use gtk4::cairo::{Antialias, Context, LineCap, LineJoin};
 use gtk4::gdk::Texture;
 use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Button, ContentFit, EventControllerScroll, EventControllerScrollFlags,
+    Align, Button, ContentFit, DrawingArea, EventControllerScroll, EventControllerScrollFlags,
     EventSequenceState, GestureClick, Image, Label, Orientation, Overflow, Overlay, Picture,
-    Stack, StackTransitionType, pango,
+    PropagationPhase, Stack, StackTransitionType, pango,
 };
 
 use crate::mpris::{self, MediaState};
@@ -54,6 +56,7 @@ enum HeroItem {
 #[derive(Clone)]
 pub struct RightFrameBox {
     root: gtk4::Box,
+    card_overlay: Overlay,
     content_stack: Stack,
     slot_flip: Rc<Cell<bool>>,
     dismiss_btn: Button,
@@ -65,6 +68,127 @@ pub struct RightFrameBox {
     rendered_key: Rc<RefCell<String>>,
     tracker: Option<ToplevelClient>,
     latest_wins: Rc<RefCell<Vec<ToplevelInfo>>>,
+}
+
+fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[(String, f64)]) {
+    cr.set_antialias(Antialias::Best);
+    cr.set_line_cap(LineCap::Round);
+    cr.set_line_join(LineJoin::Round);
+
+    if points.len() < 2 {
+        return;
+    }
+
+    let left_pad = 10.0;
+    let right_pad = 16.0;
+    let top_pad = 10.0;
+    let label_h = 14.0;
+    let bot_y = (h - label_h).max(top_pad + 8.0);
+    let chart_h = (bot_y - top_pad).max(8.0);
+    let chart_w = (w - left_pad - right_pad).max(20.0);
+
+    let mut min_t = f64::INFINITY;
+    let mut max_t = f64::NEG_INFINITY;
+    for (_, temp) in points {
+        if *temp < min_t {
+            min_t = *temp;
+        }
+        if *temp > max_t {
+            max_t = *temp;
+        }
+    }
+    let span = (max_t - min_t).max(3.0);
+    let n = points.len();
+    let step_x = chart_w / ((n - 1) as f64);
+
+    let coords: Vec<(f64, f64)> = points
+        .iter()
+        .enumerate()
+        .map(|(i, (_, temp))| {
+            let x = left_pad + i as f64 * step_x;
+            let norm = (temp - min_t) / span;
+            let y = top_pad + chart_h * (1.0 - (0.15 + norm * 0.70));
+            (x, y)
+        })
+        .collect();
+
+    // Vertical hairline drop lines from dots to timestamps
+    cr.select_font_face(
+        "Inter",
+        gtk4::cairo::FontSlant::Normal,
+        gtk4::cairo::FontWeight::Normal,
+    );
+    cr.set_font_size(8.0);
+    for (i, ((x, y), (label, _))) in coords.iter().zip(points.iter()).enumerate() {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.28);
+        cr.set_line_width(0.8);
+        cr.move_to(*x, *y + 3.0);
+        cr.line_to(*x, bot_y - 1.0);
+        let _ = cr.stroke();
+
+        cr.set_source_rgba(226.0 / 255.0, 232.0 / 255.0, 240.0 / 255.0, 0.74);
+        let tw = cr.text_extents(label).map(|e| e.width()).unwrap_or(18.0);
+        let lx = if i == 0 {
+            (*x - tw * 0.35).max(0.0)
+        } else {
+            (*x - tw * 0.5).clamp(0.0, (w - tw).max(0.0))
+        };
+        cr.move_to(lx, h - 2.0);
+        let _ = cr.show_text(label);
+    }
+
+    // Main crisp white forecast curve
+    cr.new_path();
+    for (i, (x, y)) in coords.iter().enumerate() {
+        if i == 0 {
+            cr.move_to(*x, *y);
+        } else {
+            cr.line_to(*x, *y);
+        }
+    }
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
+    cr.set_line_width(1.7);
+    let _ = cr.stroke();
+
+    // Rightward continuation arrow tip
+    if let (Some(&(x_prev, y_prev)), Some(&(x_last, y_last))) =
+        (coords.get(n - 2), coords.last())
+    {
+        let dx = x_last - x_prev;
+        let dy = y_last - y_prev;
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let ux = dx / len;
+        let uy = dy / len;
+        let tip_x = (x_last + 11.0).min(w - 2.0);
+        let tip_y = y_last + uy * (tip_x - x_last) / ux.max(0.2);
+
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
+        cr.set_line_width(1.6);
+        cr.move_to(x_last, y_last);
+        cr.line_to(tip_x, tip_y);
+        let _ = cr.stroke();
+
+        let ang = (tip_y - y_last).atan2(tip_x - x_last);
+        let wing = 4.2;
+        cr.move_to(
+            tip_x - wing * (ang - 0.58).cos(),
+            tip_y - wing * (ang - 0.58).sin(),
+        );
+        cr.line_to(tip_x, tip_y);
+        cr.line_to(
+            tip_x - wing * (ang + 0.58).cos(),
+            tip_y - wing * (ang + 0.58).sin(),
+        );
+        let _ = cr.stroke();
+    }
+
+    // Crisp white node dots
+    for (x, y) in &coords {
+        cr.new_path();
+        cr.arc(*x, *y, 3.0, 0.0, 2.0 * PI);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+        let _ = cr.fill();
+    }
 }
 
 impl RightFrameBox {
@@ -90,6 +214,8 @@ impl RightFrameBox {
             .has_frame(false)
             .halign(Align::End)
             .valign(Align::Start)
+            .margin_top(0)
+            .margin_end(0)
             .build();
         dismiss_btn.add_css_class("oneos-hero-corner-btn");
         dismiss_btn.set_visible(false);
@@ -116,6 +242,7 @@ impl RightFrameBox {
 
         let this = Self {
             root,
+            card_overlay,
             content_stack,
             slot_flip: Rc::new(Cell::new(false)),
             dismiss_btn,
@@ -139,23 +266,68 @@ impl RightFrameBox {
         });
 
         let scroll = EventControllerScroll::new(EventControllerScrollFlags::VERTICAL);
+        scroll.set_propagation_phase(PropagationPhase::Capture);
+        let accum_dy = Rc::new(Cell::new(0.0f64));
+        let last_flip = Rc::new(Cell::new(None::<Instant>));
+
         let me_s = this.clone();
-        scroll.connect_scroll(move |_, _, dy| {
+        let acc_s = Rc::clone(&accum_dy);
+        let last_s = Rc::clone(&last_flip);
+        scroll.connect_scroll(move |ctrl, _dx, dy| {
             let len = me_s.items().len();
-            if len > 1 {
+            if len <= 1 {
+                return glib::Propagation::Proceed;
+            }
+            if last_s
+                .get()
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+            {
+                acc_s.set(0.0);
+                return glib::Propagation::Stop;
+            }
+
+            let is_surface = ctrl.unit() == gtk4::gdk::ScrollUnit::Surface;
+            let direction = if is_surface {
+                let next_acc = acc_s.get() + dy;
+                if next_acc >= 26.0 {
+                    acc_s.set(0.0);
+                    1
+                } else if next_acc <= -26.0 {
+                    acc_s.set(0.0);
+                    -1
+                } else {
+                    acc_s.set(next_acc);
+                    0
+                }
+            } else if dy > 0.05 {
+                acc_s.set(0.0);
+                1
+            } else if dy < -0.05 {
+                acc_s.set(0.0);
+                -1
+            } else {
+                0
+            };
+
+            if direction != 0 {
                 let cur = me_s.active_index.get().min(len - 1);
-                if dy > 0.0 {
+                if direction > 0 {
                     me_s.active_index.set((cur + 1) % len);
                     me_s.render_with_transition(true, StackTransitionType::SlideUp);
-                } else if dy < 0.0 {
+                } else {
                     me_s.active_index.set((cur + len - 1) % len);
                     me_s.render_with_transition(true, StackTransitionType::SlideDown);
                 }
-                return glib::Propagation::Stop;
+                last_s.set(Some(Instant::now()));
             }
-            glib::Propagation::Proceed
+            glib::Propagation::Stop
         });
-        card_overlay.add_controller(scroll);
+
+        let acc_end = Rc::clone(&accum_dy);
+        scroll.connect_scroll_end(move |_| {
+            acc_end.set(0.0);
+        });
+        this.root.add_controller(scroll);
 
         this.refresh_media();
         this.render(true);
@@ -174,13 +346,33 @@ impl RightFrameBox {
                 {
                     let mut list = me_add.notifs.borrow_mut();
                     list.retain(|existing| existing.id != item.id);
-                    list.insert(0, item);
+                    // Group notifications from the same app consecutively right behind the newest card
+                    let app_key = item.app.trim().to_ascii_lowercase();
+                    let mut same_app: Vec<NotifItem> = Vec::new();
+                    let mut others: Vec<NotifItem> = Vec::new();
+                    for existing in list.drain(..) {
+                        if !app_key.is_empty()
+                            && existing.app.trim().to_ascii_lowercase() == app_key
+                        {
+                            same_app.push(existing);
+                        } else {
+                            others.push(existing);
+                        }
+                    }
+                    list.push(item);
+                    list.extend(same_app);
+                    list.extend(others);
                     if list.len() > MAX_NOTIFS {
                         list.truncate(MAX_NOTIFS);
                     }
                 }
                 me_add.active_index.set(0);
-                me_add.render(true);
+                me_add.render_with_transition(true, StackTransitionType::SlideDown);
+                me_add.card_overlay.add_css_class("is-notif-entering");
+                let card_ov = me_add.card_overlay.clone();
+                glib::timeout_add_local_once(Duration::from_millis(340), move || {
+                    card_ov.remove_css_class("is-notif-entering");
+                });
             },
             move |id| {
                 let changed = {
@@ -190,7 +382,7 @@ impl RightFrameBox {
                     list.len() != before
                 };
                 if changed {
-                    me_del.render(true);
+                    me_del.render_with_transition(true, StackTransitionType::SlideUp);
                 }
             },
         );
@@ -291,7 +483,7 @@ impl RightFrameBox {
         if let Some(did) = dbus_id {
             notif_dbus::emit_closed(did, reason);
         }
-        self.render(true);
+        self.render_with_transition(true, StackTransitionType::SlideUp);
     }
 
     fn activate_notif(&self, item: &NotifItem) {
@@ -336,8 +528,14 @@ impl RightFrameBox {
                 m.can_next
             ),
             HeroItem::Weather(w) => format!(
-                "w:{idx}/{total}:{}|{}|{}|{}|{}|{}",
-                w.city, w.temp_c, w.feels_c, w.humidity, w.wind_kmh, w.condition
+                "w:{idx}/{total}:{}|{}|{}|{}|{}|{}|{}",
+                w.city,
+                w.temp_c,
+                w.feels_c,
+                w.humidity,
+                w.wind_kmh,
+                w.condition,
+                w.hourly.len()
             ),
         }
     }
@@ -624,21 +822,13 @@ impl RightFrameBox {
         host.append(&right);
     }
 
-    /// Default Idle Fallback: Live Weather Widget (96×96 Fluent weather icon, temp + city, details)
+    /// State 4: Live Weather Widget (large clean weather icon + temp/city header + hourly curve)
     fn render_weather(&self, host: &gtk4::Box, state: WeatherState) {
-        let visual = gtk4::Box::new(Orientation::Vertical, 0);
-        visual.add_css_class("oneos-hero-visual");
-        visual.add_css_class("oneos-hero-icon-well");
-        visual.set_size_request(HERO_VISUAL_SIZE, HERO_VISUAL_SIZE);
-        visual.set_halign(Align::Start);
-        visual.set_valign(Align::Center);
-
         let img = Image::from_icon_name(state.icon_name);
-        img.set_pixel_size(56);
+        img.set_pixel_size(84);
         img.set_halign(Align::Center);
         img.set_valign(Align::Center);
-        img.set_vexpand(true);
-        visual.append(&img);
+        img.set_size_request(HERO_VISUAL_SIZE, HERO_VISUAL_SIZE);
 
         let temp_str = if state.temp_c > 0 {
             format!("+{}°C", state.temp_c)
@@ -653,38 +843,56 @@ impl RightFrameBox {
 
         let temp_lbl = Label::new(Some(&temp_str));
         temp_lbl.add_css_class("oneos-weather-temp");
-        temp_lbl.set_valign(Align::BaselineCenter);
+        temp_lbl.set_halign(Align::Start);
+        temp_lbl.set_hexpand(true);
 
         let city_lbl = Label::new(Some(&state.city));
         city_lbl.add_css_class("oneos-weather-city");
-        city_lbl.set_valign(Align::BaselineCenter);
+        city_lbl.set_halign(Align::End);
         city_lbl.set_ellipsize(pango::EllipsizeMode::End);
-        city_lbl.set_max_width_chars(18);
+        city_lbl.set_max_width_chars(16);
 
-        let top_row = gtk4::Box::new(Orientation::Horizontal, 10);
-        top_row.set_halign(Align::Center);
-        top_row.set_valign(Align::Center);
+        let top_row = gtk4::Box::new(Orientation::Horizontal, 8);
+        top_row.set_hexpand(true);
         top_row.append(&temp_lbl);
         top_row.append(&city_lbl);
 
-        let detail = Label::new(Some(&format!(
-            "{}  ·  {}  ·  {} km/h  ·  {}%",
-            state.condition, feels_str, state.wind_kmh, state.humidity
-        )));
-        detail.add_css_class("oneos-hero-body");
-        detail.set_halign(Align::Center);
-        detail.set_justify(gtk4::Justification::Center);
-        detail.set_ellipsize(pango::EllipsizeMode::End);
-        detail.set_max_width_chars(36);
-
-        let right = gtk4::Box::new(Orientation::Vertical, 8);
+        let right = gtk4::Box::new(Orientation::Vertical, 4);
         right.set_hexpand(true);
         right.set_valign(Align::Center);
         right.set_halign(Align::Fill);
+        right.set_tooltip_text(Some(&format!(
+            "{} · Feels {} · {} km/h · {}%",
+            state.condition, feels_str, state.wind_kmh, state.humidity
+        )));
         right.append(&top_row);
-        right.append(&detail);
 
-        host.append(&visual);
+        if state.hourly.len() >= 2 {
+            let pts = state.hourly;
+            let chart = DrawingArea::builder()
+                .content_height(56)
+                .hexpand(true)
+                .halign(Align::Fill)
+                .valign(Align::Fill)
+                .can_target(false)
+                .build();
+            chart.set_draw_func(move |_, cr, w, h| {
+                draw_weather_chart(cr, w as f64, h as f64, &pts);
+            });
+            right.append(&chart);
+        } else {
+            let detail = Label::new(Some(&format!(
+                "{}  ·  {}  ·  {} km/h  ·  {}%",
+                state.condition, feels_str, state.wind_kmh, state.humidity
+            )));
+            detail.add_css_class("oneos-hero-body");
+            detail.set_halign(Align::Start);
+            detail.set_ellipsize(pango::EllipsizeMode::End);
+            detail.set_max_width_chars(34);
+            right.append(&detail);
+        }
+
+        host.append(&img);
         host.append(&right);
     }
 

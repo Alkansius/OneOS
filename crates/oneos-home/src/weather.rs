@@ -23,6 +23,7 @@ pub struct WeatherState {
     pub wind_kmh: i32,
     pub condition: String,
     pub icon_name: &'static str,
+    pub hourly: Vec<(String, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -183,15 +184,54 @@ fn wmo_icon_and_label(code: u64, is_day: bool, uk: bool) -> (&'static str, Strin
     (icon, if uk { ua } else { en }.to_string())
 }
 
+fn parse_hourly_points(root: &Value, cur_time: &str) -> Vec<(String, f64)> {
+    let Some(hourly) = root.get("hourly") else {
+        return Vec::new();
+    };
+    let Some(times) = hourly.get("time").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let Some(temps) = hourly.get("temperature_2m").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let cur_hour_prefix = cur_time.get(..13).unwrap_or(cur_time);
+    let start_idx = times
+        .iter()
+        .position(|t| t.as_str().is_some_and(|s| s >= cur_hour_prefix))
+        .unwrap_or(0);
+
+    let mut out = Vec::new();
+    // Sample 6 points spaced 2 hours apart to show a clear day/evening curve
+    for offset in (0..12).step_by(2) {
+        let idx = start_idx + offset;
+        let (Some(t_val), Some(temp_val)) = (times.get(idx), temps.get(idx)) else {
+            break;
+        };
+        let (Some(t_str), Some(temp)) = (t_val.as_str(), temp_val.as_f64()) else {
+            continue;
+        };
+        let hhmm = t_str
+            .split_once('T')
+            .map(|(_, hm)| hm.get(..5).unwrap_or(hm).to_string())
+            .unwrap_or_else(|| t_str.to_string());
+        out.push((hhmm, temp));
+        if out.len() >= 6 {
+            break;
+        }
+    }
+    out
+}
+
 fn fetch_weather(loc: &Location) -> Option<WeatherState> {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&timezone=auto",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m&forecast_days=2&timezone=auto",
         loc.lat, loc.lon
     );
     let body = curl_get(&url, 8)?;
     let v: Value = serde_json::from_str(&body).ok()?;
     let cur = v.get("current")?;
 
+    let cur_time = cur.get("time").and_then(Value::as_str).unwrap_or("");
     let temp_c = cur.get("temperature_2m")?.as_f64()?.round() as i32;
     let feels_c = cur
         .get("apparent_temperature")
@@ -211,6 +251,7 @@ fn fetch_weather(loc: &Location) -> Option<WeatherState> {
         .round() as i32;
     let is_day = cur.get("is_day").and_then(Value::as_i64).unwrap_or(1) != 0;
     let code = cur.get("weather_code").and_then(Value::as_u64).unwrap_or(3);
+    let hourly = parse_hourly_points(&v, cur_time);
 
     let (icon_name, condition) = wmo_icon_and_label(code, is_day, is_ukrainian_locale());
 
@@ -222,6 +263,7 @@ fn fetch_weather(loc: &Location) -> Option<WeatherState> {
         wind_kmh,
         condition,
         icon_name,
+        hourly,
     })
 }
 

@@ -37,16 +37,16 @@ window.oneos-home-window {
 }
 
 .oneos-layout-badge {
-    min-width: 26px;
-    min-height: 20px;
-    padding: 1px 6px;
-    border-radius: 4px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    margin: 0 4px 0 0;
+    border-radius: 6px;
     background-color: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     color: #ffffff;
     font-size: 12px;
     font-weight: 700;
-    margin-right: 6px;
 }
 
 .oneos-status-icon {
@@ -85,10 +85,10 @@ button.oneos-drives-btn.has-drives .oneos-status-icon {
 }
 
 button.oneos-power-btn {
-    min-width: 26px;
-    min-height: 24px;
-    padding: 2px 5px;
-    margin: -2px 0 -2px 2px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    margin: 0 0 0 4px;
     border-radius: 6px;
     background-color: rgba(255, 255, 255, 0.12);
     border: 1px solid rgba(255, 255, 255, 0.22);
@@ -376,6 +376,12 @@ scrollbar > range > trough > slider:hover {
     );
     border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 10px 14px;
+    transition: border-color 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oneos-hero-inner-card.is-notif-entering {
+    border-color: @eon_accent_bright;
+    box-shadow: 0 0 18px @eon_accent_muted;
 }
 
 .oneos-hero-dots {
@@ -391,7 +397,7 @@ button.oneos-hero-dot {
     border: none;
     box-shadow: none;
     background-image: none;
-    background-color: rgba(255, 255, 255, 0.34);
+    background-color: rgba(255, 255, 255, 0.86);
     transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -562,17 +568,17 @@ button.oneos-hero-corner-btn:hover {
 }
 
 .oneos-weather-temp {
-    font-size: 22px;
-    font-weight: 700;
-    color: #ffffff;
+    font-size: 20px;
+    font-weight: 500;
+    color: rgba(248, 250, 252, 0.96);
     font-feature-settings: "tnum";
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
 }
 
 .oneos-weather-city {
-    font-size: 13.5px;
-    font-weight: 500;
-    color: rgba(226, 232, 240, 0.85);
+    font-size: 18px;
+    font-weight: 600;
+    color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 

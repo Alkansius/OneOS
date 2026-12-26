@@ -36,7 +36,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Button, ContentFit, Entry, EventControllerKey, EventSequenceState, FlowBox,
-    FlowBoxChild, GestureClick, Grid, Image, Label, Orientation, Overflow, Overlay, Picture,
+    FlowBoxChild, GestureClick, Image, Label, Orientation, Overflow, Overlay, Picture,
     PolicyType, PositionType, Revealer, RevealerTransitionType, ScrolledWindow, SelectionMode,
     Window, gio, pango,
 };
@@ -52,7 +52,7 @@ use ring::{HOME_RING_SIZE, HomeRingKind, HomeRingOverlay, TileMask};
 
 const APP_ID: &str = "org.oneos.Home";
 const HOME_CSS: &str = include_str!("../style.css");
-const STAGE_WIDTH: i32 = 836;
+const STAGE_WIDTH: i32 = 860;
 
 const WALLPAPER_CANDIDATES: &[&str] = &[
     "/workspace/assets/wallpapers/default.png",
@@ -942,6 +942,9 @@ fn build_top_strip() -> TopStrip {
     let layout_label = Label::new(Some("En"));
     layout_label.add_css_class("oneos-layout-badge");
     layout_label.set_valign(Align::Center);
+    layout_label.set_xalign(0.5);
+    layout_label.set_yalign(0.5);
+    layout_label.set_size_request(28, 28);
 
     let make_icon = |name: &str| {
         let img = Image::from_icon_name(name);
@@ -971,13 +974,18 @@ fn build_top_strip() -> TopStrip {
         .build();
     vol_btn.add_css_class("oneos-status-btn");
     let bat_icon = make_icon("battery-full-symbolic");
-    let power_icon = make_icon("system-shutdown-symbolic");
+    let power_icon = Image::from_icon_name("system-shutdown-symbolic");
+    power_icon.set_pixel_size(15);
+    power_icon.add_css_class("oneos-status-icon");
+    power_icon.set_halign(Align::Center);
+    power_icon.set_valign(Align::Center);
     let power_btn = Button::builder()
         .child(&power_icon)
         .tooltip_text("Power")
         .has_frame(false)
         .valign(Align::Center)
         .build();
+    power_btn.set_size_request(28, 28);
     power_btn.add_css_class("oneos-status-btn");
     power_btn.add_css_class("oneos-power-btn");
 
@@ -1153,18 +1161,18 @@ impl HomeGrid {
         let power_menu = PowerMenuBox::new();
 
         // Unified top frosted dashboard container: left telemetry charts + right nested hero card
-        let dashboard_grid = Grid::new();
-        dashboard_grid.set_column_homogeneous(true);
-        dashboard_grid.set_column_spacing(14);
-        dashboard_grid.set_hexpand(true);
-        dashboard_grid.set_vexpand(false);
-        dashboard_grid.attach(resources.widget(), 0, 0, 6, 1);
-        dashboard_grid.attach(right_frame.widget(), 6, 0, 7, 1);
+        resources.widget().set_hexpand(false);
+        right_frame.widget().set_hexpand(true);
+        let dashboard_row = gtk4::Box::new(Orientation::Horizontal, 14);
+        dashboard_row.set_hexpand(true);
+        dashboard_row.set_vexpand(false);
+        dashboard_row.append(resources.widget());
+        dashboard_row.append(right_frame.widget());
 
         let dashboard_card = gtk4::Box::new(Orientation::Vertical, 0);
         dashboard_card.add_css_class("oneos-dashboard-card");
         dashboard_card.set_hexpand(true);
-        dashboard_card.append(&dashboard_grid);
+        dashboard_card.append(&dashboard_row);
 
         // Compact header displayed only in split-screen app picker mode
         let split_title = Label::new(Some("Split Screen"));
