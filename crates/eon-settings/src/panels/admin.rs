@@ -365,12 +365,17 @@ fn read_disk_root() -> String {
 }
 
 fn read_last_ota_sync() -> String {
-    if let Ok(raw) = fs::read_to_string("/var/lib/eon-update/state") {
-        for line in raw.lines() {
-            if let Some(val) = line.strip_prefix("EON_LAST_SYNC=") {
-                let clean = val.trim().trim_matches('\'').trim_matches('"');
-                if !clean.is_empty() && clean != "unknown" {
-                    return clean.replace('T', " ").trim_end_matches('Z').to_string();
+    for path in ["/var/lib/oneos-update/state", "/var/lib/eon-update/state"] {
+        if let Ok(raw) = fs::read_to_string(path) {
+            for line in raw.lines() {
+                let val = line
+                    .strip_prefix("ONEOS_LAST_SYNC=")
+                    .or_else(|| line.strip_prefix("EON_LAST_SYNC="));
+                if let Some(val) = val {
+                    let clean = val.trim().trim_matches('\'').trim_matches('"');
+                    if !clean.is_empty() && clean != "unknown" {
+                        return clean.replace('T', " ").trim_end_matches('Z').to_string();
+                    }
                 }
             }
         }
@@ -390,7 +395,7 @@ pub fn build_system_panel() -> GtkBox {
     check_btn.connect_clicked(|_| {
         spawn_detached(
             "ptyxis",
-            &["--title=EON OS Update", "--", "eon-update", "--check", "--pause"],
+            &["--title=OneOS Update", "--", "oneos-update", "--check", "--pause"],
         );
     });
 
@@ -399,7 +404,7 @@ pub fn build_system_panel() -> GtkBox {
     update_btn.connect_clicked(|_| {
         spawn_detached(
             "ptyxis",
-            &["--title=EON OS Update", "--", "eon-update", "--pause"],
+            &["--title=OneOS Update", "--", "oneos-update", "--pause"],
         );
     });
 
@@ -409,8 +414,8 @@ pub fn build_system_panel() -> GtkBox {
     page.append(&make_card(vec![
         make_info_row("Last Sync", &last_sync),
         make_row_with_widget(
-            "EON OS OTA Update",
-            Some("Sync EON Shell, Alpine packages, and Flatpak apps"),
+            "OneOS OTA Update",
+            Some("Sync OneOS from GitHub, Alpine packages, and Flatpak apps"),
             &upd_btns,
         ),
     ]));
@@ -426,7 +431,7 @@ pub fn build_system_panel() -> GtkBox {
 
     let rows = vec![
         make_info_row("Operating System", &os_name),
-        make_info_row("Desktop Environment", "EON Shell (EON Frame / Wayland)"),
+        make_info_row("Desktop Environment", "OneOS Home (EON Frame / Wayland)"),
         make_info_row("Kernel", &kernel),
         make_info_row("Processor", &cpu),
         make_info_row("Memory", &mem),

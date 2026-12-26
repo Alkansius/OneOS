@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=System Update
+Name[uk]=Оновлення системи
+GenericName=OneOS Updater
+GenericName[uk]=Оновлення системи OneOS
+Comment=Update OneOS components from GitHub, Alpine packages, and Flatpak apps
+Comment[uk]=Оновити компоненти OneOS із GitHub, пакети Alpine та застосунки Flatpak
+Exec=oneos-update --pause
+Icon=system-software-update
+Terminal=true
+Categories=System;Settings;
+Keywords=update;upgrade;ota;apk;flatpak;github;оновлення;система;
+StartupNotify=true
+NoDisplay=true

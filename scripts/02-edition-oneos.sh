@@ -204,9 +204,13 @@ install -m 0644 "${PROJECT_DIR}/share/applications/org.eonos.Phone.desktop" \
     "${ROOTFS}/usr/share/applications/org.eonos.Phone.desktop"
 install -m 0644 "${PROJECT_DIR}/share/applications/org.eonos.Screenshot.desktop" \
     "${ROOTFS}/usr/share/applications/org.eonos.Screenshot.desktop"
+install -m 0644 "${PROJECT_DIR}/share/applications/org.oneos.Update.desktop" \
+    "${ROOTFS}/usr/share/applications/org.oneos.Update.desktop"
 install -m 0755 "${PROJECT_DIR}/scripts/eon-screenshot" "${ROOTFS}/usr/bin/eon-screenshot"
 install -m 0755 "${PROJECT_DIR}/scripts/eon-idle-apply" "${ROOTFS}/usr/bin/eon-idle-apply"
 install -m 0755 "${PROJECT_DIR}/scripts/eon-auto-scale" "${ROOTFS}/usr/bin/eon-auto-scale"
+install -m 0755 "${PROJECT_DIR}/scripts/oneos-update.sh" "${ROOTFS}/usr/bin/oneos-update"
+ln -sfn oneos-update "${ROOTFS}/usr/bin/eon-update"
 
 for svg_icon in "${PROJECT_DIR}/share/icons/hicolor/scalable/apps/"*.svg; do
     [ -f "$svg_icon" ] || continue
@@ -270,6 +274,55 @@ del_rc_service cosmic-greeter-daemon
 add_rc_service openrc-settingsd default
 add_rc_service eon-greeter default
 add_rc_service crond default
+
+# Install automatic background GitHub OTA updater (active only on disk-installed systems).
+mkdir -p "${ROOTFS}/etc/periodic/hourly" "${ROOTFS}/etc/NetworkManager/dispatcher.d" "${ROOTFS}/var/lib/oneos-update"
+cat > "${ROOTFS}/etc/periodic/hourly/oneos-ota-sync" <<'EOF'
+#!/bin/sh
+[ -x /usr/bin/oneos-update ] || exit 0
+exec /usr/bin/oneos-update --auto
+EOF
+chmod 0755 "${ROOTFS}/etc/periodic/hourly/oneos-ota-sync"
+
+cat > "${ROOTFS}/etc/NetworkManager/dispatcher.d/90-oneos-ota" <<'EOF'
+#!/bin/sh
+case "${2:-}" in
+    up|connectivity-change)
+        [ -x /usr/bin/oneos-update ] || exit 0
+        (
+            sleep 5
+            exec /usr/bin/oneos-update --auto
+        ) >/dev/null 2>&1 &
+        ;;
+esac
+EOF
+chmod 0755 "${ROOTFS}/etc/NetworkManager/dispatcher.d/90-oneos-ota"
+
+# Seed initial OTA commit & source-hash baseline so installed systems know their ISO version.
+_oneos_sha="$(git -C "${PROJECT_DIR}" rev-parse HEAD 2>/dev/null || true)"
+_oneos_shell_hash="$(
+    cd "${PROJECT_DIR}" && {
+        find crates -path '*/target' -prune -o -type f -print
+        [ -f Cargo.toml ] && printf '%s\n' Cargo.toml
+        [ -f Cargo.lock ] && printf '%s\n' Cargo.lock
+        [ -f patches/eon-frame-labwc.patch ] && printf '%s\n' patches/eon-frame-labwc.patch
+    } | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}'
+)"
+_oneos_logo_hash="$(sha256sum "${PROJECT_DIR}/Logo.png" 2>/dev/null | awk '{print $1}' || true)"
+_eon_connect_sha="$(git -C "${PROJECT_DIR}/../EON-connect" rev-parse HEAD 2>/dev/null || true)"
+_eon_music_sha="$(git -C "${PROJECT_DIR}/../EON-music" rev-parse HEAD 2>/dev/null || true)"
+_oneos_sync_ts="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo initial)"
+cat > "${ROOTFS}/var/lib/oneos-update/state" <<EOF
+ONEOS_REPO_SHA='${_oneos_sha}'
+ONEOS_SHELL_HASH='${_oneos_shell_hash}'
+ONEOS_WANTED_SHELL_HASH='${_oneos_shell_hash}'
+EON_CONNECT_SHA='${_eon_connect_sha}'
+EON_MUSIC_SHA='${_eon_music_sha}'
+ONEOS_LOGO_HASH='${_oneos_logo_hash}'
+ONEOS_LAST_SYNC='${_oneos_sync_ts}'
+EON_LAST_SYNC='${_oneos_sync_ts}'
+EOF
+chmod 0644 "${ROOTFS}/var/lib/oneos-update/state"
 
 # ---------------------------------------------------------------------------
 # 3. Wallpapers & Default OneOS User Configurations (/etc/skel & /home/one)

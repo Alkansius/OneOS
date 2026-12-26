@@ -1,0 +1,106 @@
+name: Build Prebuilt OneOS OTA Bundle (musl)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "patches/eon-frame-labwc.patch"
+      - ".github/workflows/ota-oneos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ota-oneos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-oneos-musl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ota-cargo/registry
+            .ota-cargo/git
+            target
+          key: alpine-3.25-oneos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            alpine-3.25-oneos-
+
+      - name: Build OneOS Shell & patched EON Frame in Alpine 3.25 container
+        run: |
+          mkdir -p .ota-cargo dist-ota
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -v "${GITHUB_WORKSPACE}/.ota-cargo:/cargo" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
+            -e RUST_MIN_STACK=8388608 \
+            -w /work \
+            alpine:3.25 \
+            sh -eu -c '
+              apk add --no-cache \
+                bash coreutils git build-base pkgconf meson samurai \
+                wayland-dev wayland-protocols wlroots0.20-dev xwayland-dev \
+                cairo-dev glib-dev libinput-dev libsfdo-dev librsvg-dev \
+                libxml2-dev pango-dev pixman-dev libxkbcommon-dev libdrm-dev \
+                mesa-dev eudev-dev libseat-dev dbus-dev fontconfig-dev \
+                rust cargo gtk4.0-dev libadwaita-dev gtk4-layer-shell-dev
+
+              # 1. Build all OneOS Rust crates (musl release)
+              cargo build --release --workspace \
+                -p oneos-home -p eon-settings -p eon-phone
+              for b in oneos-home eon-settings eon-phone; do
+                cp "/work/target/release/${b}" "/work/dist-ota/${b}"
+                strip --strip-unneeded "/work/dist-ota/${b}" 2>/dev/null || true
+              done
+
+              # 2. Build patched labwc (eon-frame)
+              LABWC_COMMIT="873a614cfe0556724131538b0377ba0c1da1711a"
+              rm -rf /tmp/labwc-src /tmp/labwc-build
+              git clone https://github.com/labwc/labwc.git /tmp/labwc-src
+              git -C /tmp/labwc-src checkout "${LABWC_COMMIT}"
+              git -C /tmp/labwc-src apply /work/patches/eon-frame-labwc.patch
+              meson setup /tmp/labwc-build /tmp/labwc-src \
+                --buildtype=release -Db_lto=true -Dstrip=true \
+                --prefix=/usr -Dman-pages=disabled -Dxwayland=enabled
+              meson compile -C /tmp/labwc-build
+              cp /tmp/labwc-build/labwc /work/dist-ota/eon-frame
+              strip --strip-unneeded /work/dist-ota/eon-frame 2>/dev/null || true
+            '
+
+      - name: Package OTA bundle and SHA-256 checksums
+        run: |
+          printf '%s\n' "${{ github.sha }}" > dist-ota/bundle-commit.txt
+          {
+            find crates -path '*/target' -prune -o -type f -print
+            printf '%s\n' Cargo.toml Cargo.lock patches/eon-frame-labwc.patch
+          } | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}' > dist-ota/oneos-src.sha256
+          tar -czf oneos-shell-x86_64-musl.tar.gz -C dist-ota .
+          sha256sum oneos-shell-x86_64-musl.tar.gz > oneos-shell-x86_64-musl.tar.gz.sha256
+          cat dist-ota/oneos-src.sha256
+          cat oneos-shell-x86_64-musl.tar.gz.sha256
+
+      - name: Publish ota-latest prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota-latest
+          name: OneOS OTA Prebuilt Bundle (musl)
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated Alpine 3.25 (musl) prebuilt OneOS Shell & EON Frame bundle for `oneos-update` OTA.
+            Source commit: `${{ github.sha }}`
+          files: |
+            oneos-shell-x86_64-musl.tar.gz
+            oneos-shell-x86_64-musl.tar.gz.sha256

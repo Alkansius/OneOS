@@ -320,6 +320,8 @@ fn tr_uk(s: &str) -> &str {
         "Automatic OTA enabled" => "Автоматичне OTA увімкнено",
         "EON OS OTA Update" => "Оновлення EON OS (OTA)",
         "Sync EON Shell, Alpine packages, and Flatpak apps" => "Оновити EON Shell, пакети Alpine та застосунки Flatpak",
+        "OneOS OTA Update" => "Оновлення OneOS (OTA)",
+        "Sync OneOS from GitHub, Alpine packages, and Flatpak apps" => "Оновити OneOS із GitHub, пакети Alpine та застосунки Flatpak",
         "Check for Updates" => "Перевірити оновлення",
         "Update System" => "Оновити систему",
         "System Tools" => "Системні інструменти",
