@@ -36,7 +36,7 @@ HIDDEN_APPS = (
     "org.gnome.TextEditor.desktop",
     "org.gnome.Settings.desktop",
     "org.eonos.Screenshot.desktop",
-    "org.eonos.Phone.desktop",
+    "htop.desktop",
     "thunar.desktop",
     "thunar-bulk-rename.desktop",
     "thunar-settings.desktop",

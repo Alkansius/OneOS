@@ -454,23 +454,23 @@ sync_oneos_files_from_repo() {
         fi
     done
 
-    if [ -f "${src}/scripts/debrand-apps.py" ] && command -v python3 >/dev/null 2>&1; then
-        python3 "${src}/scripts/debrand-apps.py" /usr/share/applications /usr/share/applications >/dev/null 2>&1 || true
-    fi
-
-    # Ensure Nautilus thumbnailers & Online Accounts stack exist on existing installs.
+    # Ensure Nautilus thumbnailers, Online Accounts stack & htop exist on existing installs.
     if [ -x "$APK_BIN" ]; then
         missing_pkgs=""
-        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server; do
+        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server htop; do
             "$APK_BIN" info -e "$pkg" >/dev/null 2>&1 || missing_pkgs="${missing_pkgs} ${pkg}"
         done
         if [ -n "$missing_pkgs" ]; then
-            log "Installing missing thumbnailer / Online Accounts packages:${missing_pkgs}"
+            log "Installing missing thumbnailer / Online Accounts / htop packages:${missing_pkgs}"
             # shellcheck disable=SC2086
             "$APK_BIN" add --no-cache $missing_pkgs >/dev/null 2>&1 || true
         fi
         chown 0:0 "$APK_BIN" 2>/dev/null || true
         chmod 0700 "$APK_BIN" 2>/dev/null || true
+    fi
+
+    if [ -f "${src}/scripts/debrand-apps.py" ] && command -v python3 >/dev/null 2>&1; then
+        python3 "${src}/scripts/debrand-apps.py" /usr/share/applications /usr/share/applications >/dev/null 2>&1 || true
     fi
 
     # Ensure Google OAuth2 callback handlers stay mapped to GOA without clobbering user MIME choices.

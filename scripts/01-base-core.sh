@@ -90,6 +90,7 @@ chroot_exec apk add --no-cache \
     ca-certificates \
     curl \
     fastfetch \
+    htop \
     git \
     unzip \
     jq \

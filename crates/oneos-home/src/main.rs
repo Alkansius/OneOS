@@ -1839,7 +1839,7 @@ impl HomeGrid {
                     | "org.gnome.texteditor.desktop"
                     | "org.gnome.settings.desktop"
                     | "org.eonos.screenshot.desktop"
-                    | "org.eonos.phone.desktop"
+                    | "htop.desktop"
                     | "thunar.desktop"
                     | "thunar-bulk-rename.desktop"
                     | "thunar-settings.desktop"

@@ -15,7 +15,7 @@ if [ ! -x "${FRAME_BIN}" ]; then
     exit 1
 fi
 
-for mod in oneos-home eon-settings; do
+for mod in oneos-home eon-settings eon-phone; do
     if [ ! -x "/workspace/build/bin/${mod}" ]; then
         echo "[oneos] ${mod} not built yet; building workspace..."
         /workspace/scripts/build-shell.sh

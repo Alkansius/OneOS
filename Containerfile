@@ -64,6 +64,7 @@ RUN apk update && apk add --no-cache \
     papers \
     snapshot \
     curl \
+    htop \
     amberol \
     gst-plugins-good \
     gst-plugins-bad \
