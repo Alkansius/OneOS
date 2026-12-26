@@ -24,6 +24,29 @@ pub struct WeatherState {
     pub condition: String,
     pub icon_name: &'static str,
     pub hourly: Vec<(String, f64)>,
+    pub ready: bool,
+}
+
+impl WeatherState {
+    pub fn placeholder() -> Self {
+        let uk = is_ukrainian_locale();
+        Self {
+            city: if uk { "Погода" } else { "Weather" }.to_string(),
+            temp_c: 0,
+            feels_c: 0,
+            humidity: 0,
+            wind_kmh: 0,
+            condition: if uk {
+                "Оновлення прогнозу..."
+            } else {
+                "Updating forecast..."
+            }
+            .to_string(),
+            icon_name: "weather-clear",
+            hourly: Vec::new(),
+            ready: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -264,6 +287,7 @@ fn fetch_weather(loc: &Location) -> Option<WeatherState> {
         condition,
         icon_name,
         hourly,
+        ready: true,
     })
 }
 

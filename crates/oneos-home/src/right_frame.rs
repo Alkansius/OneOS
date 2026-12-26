@@ -31,7 +31,7 @@ use crate::notif_dbus::{self, NotifItem};
 use crate::weather::{self, WeatherState};
 
 const MAX_NOTIFS: usize = 30;
-const HERO_VISUAL_SIZE: i32 = 92;
+const HERO_VISUAL_SIZE: i32 = 88;
 const MAX_VISIBLE_DOTS: usize = 6;
 
 fn load_square_cover_texture(path: &str, size: i32) -> Option<Texture> {
@@ -214,8 +214,8 @@ impl RightFrameBox {
             .has_frame(false)
             .halign(Align::End)
             .valign(Align::Start)
-            .margin_top(0)
-            .margin_end(0)
+            .margin_top(4)
+            .margin_end(4)
             .build();
         dismiss_btn.add_css_class("oneos-hero-corner-btn");
         dismiss_btn.set_visible(false);
@@ -249,7 +249,7 @@ impl RightFrameBox {
             dots_box,
             notifs: Rc::new(RefCell::new(Vec::new())),
             media: Rc::new(RefCell::new(None)),
-            weather: Rc::new(RefCell::new(None)),
+            weather: Rc::new(RefCell::new(Some(WeatherState::placeholder()))),
             active_index: Rc::new(Cell::new(0)),
             rendered_key: Rc::new(RefCell::new(String::new())),
             tracker,
@@ -423,7 +423,7 @@ impl RightFrameBox {
         while let Some(child) = self.dots_box.first_child() {
             self.dots_box.remove(&child);
         }
-        let show = total > 1;
+        let show = total >= 1;
         self.dots_box.set_visible(show);
         if !show {
             return;
@@ -528,7 +528,8 @@ impl RightFrameBox {
                 m.can_next
             ),
             HeroItem::Weather(w) => format!(
-                "w:{idx}/{total}:{}|{}|{}|{}|{}|{}|{}",
+                "w:{idx}/{total}:{}|{}|{}|{}|{}|{}|{}|{}",
+                w.ready,
                 w.city,
                 w.temp_c,
                 w.feels_c,
@@ -545,10 +546,10 @@ impl RightFrameBox {
     }
 
     fn make_page_box() -> gtk4::Box {
-        let host = gtk4::Box::new(Orientation::Horizontal, 16);
+        let host = gtk4::Box::new(Orientation::Horizontal, 14);
         host.set_hexpand(true);
         host.set_vexpand(true);
-        host.set_valign(Align::Center);
+        host.set_valign(Align::Fill);
         host.set_halign(Align::Fill);
         host
     }
@@ -572,6 +573,7 @@ impl RightFrameBox {
                 return;
             }
             *self.rendered_key.borrow_mut() = "idle".to_string();
+            self.card_overlay.remove_css_class("is-weather-mode");
             let empty_page = Self::make_page_box();
             self.push_page(&empty_page, StackTransitionType::Crossfade);
             self.dismiss_btn.set_visible(false);
@@ -587,6 +589,12 @@ impl RightFrameBox {
             return;
         }
         *self.rendered_key.borrow_mut() = key;
+
+        if matches!(active, HeroItem::Weather(_)) {
+            self.card_overlay.add_css_class("is-weather-mode");
+        } else {
+            self.card_overlay.remove_css_class("is-weather-mode");
+        }
 
         // Update dismiss button and vertical pagination dots rail
         let show_dismiss = matches!(active, HeroItem::Notif(_));
@@ -706,6 +714,7 @@ impl RightFrameBox {
 
         let right = gtk4::Box::new(Orientation::Vertical, 14);
         right.set_hexpand(true);
+        right.set_vexpand(true);
         right.set_valign(Align::Center);
         right.set_halign(Align::Fill);
         right.append(&title);
@@ -813,6 +822,7 @@ impl RightFrameBox {
 
         let right = gtk4::Box::new(Orientation::Vertical, 12);
         right.set_hexpand(true);
+        right.set_vexpand(true);
         right.set_valign(Align::Center);
         right.set_halign(Align::Fill);
         right.append(&raise_btn);
@@ -830,7 +840,9 @@ impl RightFrameBox {
         img.set_valign(Align::Center);
         img.set_size_request(HERO_VISUAL_SIZE, HERO_VISUAL_SIZE);
 
-        let temp_str = if state.temp_c > 0 {
+        let temp_str = if !state.ready {
+            "--°C".to_string()
+        } else if state.temp_c > 0 {
             format!("+{}°C", state.temp_c)
         } else {
             format!("{}°C", state.temp_c)
@@ -857,20 +869,17 @@ impl RightFrameBox {
         top_row.append(&temp_lbl);
         top_row.append(&city_lbl);
 
-        let right = gtk4::Box::new(Orientation::Vertical, 4);
-        right.set_hexpand(true);
-        right.set_valign(Align::Center);
-        right.set_halign(Align::Fill);
-        right.set_tooltip_text(Some(&format!(
-            "{} · Feels {} · {} km/h · {}%",
-            state.condition, feels_str, state.wind_kmh, state.humidity
-        )));
-        right.append(&top_row);
+        let inner = gtk4::Box::new(Orientation::Vertical, 4);
+        inner.set_hexpand(true);
+        inner.set_vexpand(true);
+        inner.set_valign(Align::Center);
+        inner.set_halign(Align::Fill);
+        inner.append(&top_row);
 
-        if state.hourly.len() >= 2 {
+        if state.ready && state.hourly.len() >= 2 {
             let pts = state.hourly;
             let chart = DrawingArea::builder()
-                .content_height(56)
+                .content_height(52)
                 .hexpand(true)
                 .halign(Align::Fill)
                 .valign(Align::Fill)
@@ -879,21 +888,40 @@ impl RightFrameBox {
             chart.set_draw_func(move |_, cr, w, h| {
                 draw_weather_chart(cr, w as f64, h as f64, &pts);
             });
-            right.append(&chart);
+            inner.append(&chart);
         } else {
-            let detail = Label::new(Some(&format!(
-                "{}  ·  {}  ·  {} km/h  ·  {}%",
-                state.condition, feels_str, state.wind_kmh, state.humidity
-            )));
+            let detail_text = if state.ready {
+                format!(
+                    "{}  ·  {}  ·  {} km/h  ·  {}%",
+                    state.condition, feels_str, state.wind_kmh, state.humidity
+                )
+            } else {
+                state.condition.clone()
+            };
+            let detail = Label::new(Some(&detail_text));
             detail.add_css_class("oneos-hero-body");
             detail.set_halign(Align::Start);
             detail.set_ellipsize(pango::EllipsizeMode::End);
             detail.set_max_width_chars(34);
-            right.append(&detail);
+            inner.append(&detail);
         }
 
+        let chart_card = gtk4::Box::new(Orientation::Vertical, 4);
+        chart_card.add_css_class("oneos-weather-chart-card");
+        chart_card.set_hexpand(true);
+        chart_card.set_vexpand(true);
+        chart_card.set_valign(Align::Fill);
+        chart_card.set_halign(Align::Fill);
+        if state.ready {
+            chart_card.set_tooltip_text(Some(&format!(
+                "{} · Feels {} · {} km/h · {}%",
+                state.condition, feels_str, state.wind_kmh, state.humidity
+            )));
+        }
+        chart_card.append(&inner);
+
         host.append(&img);
-        host.append(&right);
+        host.append(&chart_card);
     }
 
     /// State 3: Standard App / System Notification (96×96 dark icon well, centered title & body)
@@ -948,7 +976,9 @@ impl RightFrameBox {
 
         let row = gtk4::Box::new(Orientation::Horizontal, 16);
         row.set_hexpand(true);
+        row.set_vexpand(true);
         row.set_valign(Align::Center);
+        row.set_halign(Align::Fill);
         row.append(&visual);
         row.append(&right);
 

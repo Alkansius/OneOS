@@ -52,7 +52,6 @@ use ring::{HOME_RING_SIZE, HomeRingKind, HomeRingOverlay, TileMask};
 
 const APP_ID: &str = "org.oneos.Home";
 const HOME_CSS: &str = include_str!("../style.css");
-const STAGE_WIDTH: i32 = 860;
 
 const WALLPAPER_CANDIDATES: &[&str] = &[
     "/workspace/assets/wallpapers/default.png",
@@ -158,8 +157,11 @@ struct HomeGrid {
     power_menu: PowerMenuBox,
     top_strip_box: gtk4::Box,
     dashboard_card: gtk4::Box,
+    apps_panel: gtk4::Box,
     split_header_revealer: Revealer,
     stage: gtk4::Box,
+    stage_w: i32,
+    apps_panel_h: i32,
     split_row: gtk4::Box,
     split_spacer_left: gtk4::Box,
     split_spacer_right: gtk4::Box,
@@ -1101,7 +1103,13 @@ fn launch_target(target: &LaunchTarget, name: &str) {
 }
 
 impl HomeGrid {
-    fn new(window: &Window, tracker: Option<ToplevelClient>, top_strip: &TopStrip) -> Self {
+    fn new(
+        window: &Window,
+        tracker: Option<ToplevelClient>,
+        top_strip: &TopStrip,
+        stage_w: i32,
+        apps_panel_h: i32,
+    ) -> Self {
         let flow = FlowBox::builder()
             .homogeneous(true)
             .min_children_per_line(7)
@@ -1133,6 +1141,7 @@ impl HomeGrid {
             .reveal_child(false)
             .halign(Align::Center)
             .valign(Align::End)
+            .margin_bottom(22)
             .child(&search)
             .build();
 
@@ -1165,7 +1174,8 @@ impl HomeGrid {
         right_frame.widget().set_hexpand(true);
         let dashboard_row = gtk4::Box::new(Orientation::Horizontal, 14);
         dashboard_row.set_hexpand(true);
-        dashboard_row.set_vexpand(false);
+        dashboard_row.set_vexpand(true);
+        dashboard_row.set_valign(Align::Fill);
         dashboard_row.append(resources.widget());
         dashboard_row.append(right_frame.widget());
 
@@ -1212,19 +1222,19 @@ impl HomeGrid {
         let apps_panel = gtk4::Box::new(Orientation::Vertical, 0);
         apps_panel.add_css_class("oneos-apps-panel");
         apps_panel.set_hexpand(true);
-        apps_panel.set_vexpand(true);
+        apps_panel.set_vexpand(false);
+        apps_panel.set_size_request(-1, apps_panel_h);
         apps_panel.append(&scroller);
 
         let stage = gtk4::Box::new(Orientation::Vertical, 0);
         stage.add_css_class("oneos-center-stage");
-        stage.set_size_request(STAGE_WIDTH, -1);
+        stage.set_size_request(stage_w, -1);
         stage.set_halign(Align::Center);
-        stage.set_valign(Align::Fill);
+        stage.set_valign(Align::Center);
         stage.set_vexpand(true);
         stage.append(&dashboard_card);
         stage.append(&split_header_revealer);
         stage.append(&apps_panel);
-        stage.append(&search_revealer);
 
         let stage_slot = gtk4::Box::new(Orientation::Vertical, 0);
         stage_slot.set_hexpand(true);
@@ -1264,8 +1274,11 @@ impl HomeGrid {
             power_menu,
             top_strip_box: top_strip.container.clone(),
             dashboard_card,
+            apps_panel,
             split_header_revealer,
             stage,
+            stage_w,
+            apps_panel_h,
             split_row,
             split_spacer_left,
             split_spacer_right,
@@ -1522,8 +1535,11 @@ impl HomeGrid {
                 self.split_spacer_left.set_visible(false);
                 self.split_spacer_right.set_visible(false);
                 self.split_row.set_homogeneous(false);
-                self.stage.set_size_request(STAGE_WIDTH, -1);
+                self.stage.set_size_request(self.stage_w, -1);
                 self.stage.set_halign(Align::Center);
+                self.stage.set_valign(Align::Center);
+                self.apps_panel.set_vexpand(false);
+                self.apps_panel.set_size_request(-1, self.apps_panel_h);
                 self.flow.set_min_children_per_line(7);
                 self.flow.set_max_children_per_line(7);
                 self.flow.set_column_spacing(18);
@@ -1544,6 +1560,9 @@ impl HomeGrid {
                 self.split_row.set_homogeneous(true);
                 self.stage.set_size_request(-1, -1);
                 self.stage.set_halign(Align::Fill);
+                self.stage.set_valign(Align::Fill);
+                self.apps_panel.set_vexpand(true);
+                self.apps_panel.set_size_request(-1, -1);
                 self.stage.add_css_class("is-split-picker");
                 self.stage.add_css_class("is-split-entering");
                 self.stage.add_css_class(if next == SplitPickerSide::Right {
@@ -2005,6 +2024,7 @@ impl HomeGrid {
         overlay.set_hexpand(true);
         overlay.set_vexpand(true);
         overlay.set_child(Some(&root));
+        overlay.add_overlay(&self.search_revealer);
         overlay.add_overlay(self.quick_pills.widget());
         overlay.add_overlay(self.drives_menu.widget());
         overlay.add_overlay(self.power_menu.widget());
@@ -2056,8 +2076,17 @@ fn create_background_window(
     picture.set_vexpand(true);
 
     let extras = if interactive {
+        let (mon_w, mon_h) = monitor
+            .map(|m| {
+                let g = m.geometry();
+                (g.width(), g.height())
+            })
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or((1280, 720));
+        let stage_w = ((mon_w as f64 * 0.62).round() as i32).clamp(840, 1080);
+        let apps_panel_h = ((mon_h as f64 * 0.48).round() as i32).clamp(340, 490);
         let strip = build_top_strip();
-        let grid = HomeGrid::new(&win, tracker, &strip);
+        let grid = HomeGrid::new(&win, tracker, &strip, stage_w, apps_panel_h);
         let overlay = Overlay::new();
         overlay.set_hexpand(true);
         overlay.set_vexpand(true);

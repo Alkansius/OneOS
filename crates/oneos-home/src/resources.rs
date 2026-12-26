@@ -21,12 +21,12 @@ use gtk4::prelude::*;
 use gtk4::{Align, DrawingArea, Label, Orientation, Overlay};
 
 const CPU_HISTORY_LEN: usize = 40;
-const RAM_BAR_W: i32 = 30;
-const RAM_BAR_H: i32 = 66;
-const STORAGE_ARC_W: i32 = 78;
-const STORAGE_ARC_H: i32 = 58;
-const SPARK_CHART_W: i32 = 148;
-const SPARK_CHART_H: i32 = 38;
+const RAM_BAR_W: i32 = 28;
+const RAM_BAR_H: i32 = 62;
+const STORAGE_ARC_W: i32 = 76;
+const STORAGE_ARC_H: i32 = 54;
+const SPARK_CHART_W: i32 = 152;
+const SPARK_CHART_H: i32 = 34;
 
 #[derive(Clone, Copy, Default)]
 struct CpuSample {
@@ -622,7 +622,7 @@ impl ResourceWidgetBox {
         gpu_block.append(&gpu_hdr);
         gpu_block.append(&gpu_area);
 
-        let charts_col = gtk4::Box::new(Orientation::Vertical, 6);
+        let charts_col = gtk4::Box::new(Orientation::Vertical, 4);
         charts_col.set_hexpand(true);
         charts_col.set_valign(Align::Center);
         charts_col.append(&cpu_block);
