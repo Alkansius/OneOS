@@ -251,8 +251,8 @@ impl DrivesMenuBox {
                 if data_tx.send(drives).is_err() {
                     break;
                 }
-                // Wake up immediately when user opens popup or triggers mount/eject, else every 3s.
-                let _ = rescan_rx.recv_timeout(Duration::from_secs(3));
+                // Wake up immediately when user opens popup or triggers mount/eject, else every 6s.
+                let _ = rescan_rx.recv_timeout(Duration::from_secs(6));
                 while rescan_rx.try_recv().is_ok() {}
             }
         });
@@ -406,7 +406,7 @@ impl DrivesMenuBox {
             return;
         };
         let me = self.clone();
-        glib::timeout_add_local(Duration::from_millis(350), move || {
+        glib::timeout_add_local(Duration::from_millis(1000), move || {
             let mut latest = None;
             while let Ok(list) = rx.try_recv() {
                 latest = Some(list);

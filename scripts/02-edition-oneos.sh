@@ -43,7 +43,7 @@ del_rc_service() {
 step "02.1: Installing OneOS runtime dependencies, Chromium, Nautilus, Ptyxis, and Flatpak Store"
 
 for old_pkg in \
-    gdm gdm-openrc gnome-shell gnome-session gnome-control-center \
+    gdm gdm-openrc gnome-shell gnome-session \
     thunar thunar-volman thunar-archive-plugin tumbler foot epiphany \
     cosmic-session cosmic-greeter cosmic-greeter-openrc cosmic-comp \
     seatd seatd-openrc; do
@@ -102,6 +102,14 @@ chroot_exec apk add --no-cache \
     ffmpeg-libs \
     nautilus \
     file-roller \
+    glycin-thumbnailer \
+    glycin-heif \
+    glycin-jxl \
+    ffmpegthumbnailer \
+    bubblewrap \
+    gnome-online-accounts \
+    gnome-control-center \
+    evolution-data-server \
     gvfs \
     gvfs-fuse \
     gvfs-mtp \

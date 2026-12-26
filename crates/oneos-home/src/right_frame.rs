@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use eon_core::pins;
 use eon_core::toplevel::{ToplevelClient, ToplevelCmd, ToplevelInfo};
-use gtk4::cairo::{Antialias, Context, LineCap, LineJoin};
+use gtk4::cairo::{Antialias, Context, LineCap, LineJoin, LinearGradient};
 use gtk4::gdk::Texture;
 use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::glib;
@@ -28,7 +28,8 @@ use gtk4::{
 
 use crate::mpris::{self, MediaState};
 use crate::notif_dbus::{self, NotifItem};
-use crate::weather::{self, WeatherState};
+use crate::weather::{self, HourlyPoint, WeatherState};
+use crate::weather_icons::{draw_monochrome_weather_icon, draw_wind_arrow};
 
 const MAX_NOTIFS: usize = 30;
 const HERO_VISUAL_SIZE: i32 = 88;
@@ -70,7 +71,17 @@ pub struct RightFrameBox {
     latest_wins: Rc<RefCell<Vec<ToplevelInfo>>>,
 }
 
-fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[(String, f64)]) {
+fn draw_pill_rect(cr: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let rad = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    cr.new_sub_path();
+    cr.arc(x + w - rad, y + rad, rad, -PI * 0.5, 0.0);
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, PI * 0.5);
+    cr.arc(x + rad, y + h - rad, rad, PI * 0.5, PI);
+    cr.arc(x + rad, y + rad, rad, PI, 1.5 * PI);
+    cr.close_path();
+}
+
+fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[HourlyPoint]) {
     cr.set_antialias(Antialias::Best);
     cr.set_line_cap(LineCap::Round);
     cr.set_line_join(LineJoin::Round);
@@ -79,22 +90,25 @@ fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[(String, f64)]) {
         return;
     }
 
-    let left_pad = 10.0;
-    let right_pad = 16.0;
-    let top_pad = 10.0;
-    let label_h = 14.0;
-    let bot_y = (h - label_h).max(top_pad + 8.0);
-    let chart_h = (bot_y - top_pad).max(8.0);
+    let left_pad = 16.0;
+    let right_pad = 18.0;
+    let icon_size = 13.0;
+    let icon_y = 0.5;
+    let curve_top = 18.0;
+    let strip_h = 15.0;
+    let strip_y = (h - strip_h - 1.0).max(curve_top + 18.0);
+    let curve_bot = (strip_y - 5.0).max(curve_top + 10.0);
+    let chart_h = (curve_bot - curve_top).max(8.0);
     let chart_w = (w - left_pad - right_pad).max(20.0);
 
     let mut min_t = f64::INFINITY;
     let mut max_t = f64::NEG_INFINITY;
-    for (_, temp) in points {
-        if *temp < min_t {
-            min_t = *temp;
+    for pt in points {
+        if pt.temp_c < min_t {
+            min_t = pt.temp_c;
         }
-        if *temp > max_t {
-            max_t = *temp;
+        if pt.temp_c > max_t {
+            max_t = pt.temp_c;
         }
     }
     let span = (max_t - min_t).max(3.0);
@@ -104,72 +118,85 @@ fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[(String, f64)]) {
     let coords: Vec<(f64, f64)> = points
         .iter()
         .enumerate()
-        .map(|(i, (_, temp))| {
+        .map(|(i, pt)| {
             let x = left_pad + i as f64 * step_x;
-            let norm = (temp - min_t) / span;
-            let y = top_pad + chart_h * (1.0 - (0.15 + norm * 0.70));
+            let norm = (pt.temp_c - min_t) / span;
+            let y = curve_top + chart_h * (1.0 - (0.14 + norm * 0.72));
             (x, y)
         })
         .collect();
 
-    // Vertical hairline drop lines from dots to timestamps
-    cr.select_font_face(
-        "Inter",
-        gtk4::cairo::FontSlant::Normal,
-        gtk4::cairo::FontWeight::Normal,
-    );
-    cr.set_font_size(8.0);
-    for (i, ((x, y), (label, _))) in coords.iter().zip(points.iter()).enumerate() {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.28);
-        cr.set_line_width(0.8);
-        cr.move_to(*x, *y + 3.0);
-        cr.line_to(*x, bot_y - 1.0);
-        let _ = cr.stroke();
-
-        cr.set_source_rgba(226.0 / 255.0, 232.0 / 255.0, 240.0 / 255.0, 0.74);
-        let tw = cr.text_extents(label).map(|e| e.width()).unwrap_or(18.0);
-        let lx = if i == 0 {
-            (*x - tw * 0.35).max(0.0)
-        } else {
-            (*x - tw * 0.5).clamp(0.0, (w - tw).max(0.0))
-        };
-        cr.move_to(lx, h - 2.0);
-        let _ = cr.show_text(label);
-    }
-
-    // Main crisp white forecast curve
-    cr.new_path();
-    for (i, (x, y)) in coords.iter().enumerate() {
-        if i == 0 {
-            cr.move_to(*x, *y);
-        } else {
-            cr.line_to(*x, *y);
-        }
-    }
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
-    cr.set_line_width(1.7);
+    // Recessed translucent bottom timeline strip for timestamps & wind-direction arrows
+    draw_pill_rect(cr, 1.0, strip_y, (w - 2.0).max(10.0), strip_h, 5.0);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.06);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.09);
+    cr.set_line_width(0.8);
     let _ = cr.stroke();
 
-    // Rightward continuation arrow tip
-    if let (Some(&(x_prev, y_prev)), Some(&(x_last, y_last))) =
-        (coords.get(n - 2), coords.last())
-    {
-        let dx = x_last - x_prev;
-        let dy = y_last - y_prev;
-        let len = (dx * dx + dy * dy).sqrt().max(1.0);
-        let ux = dx / len;
-        let uy = dy / len;
-        let tip_x = (x_last + 11.0).min(w - 2.0);
-        let tip_y = y_last + uy * (tip_x - x_last) / ux.max(0.2);
+    // Soft translucent vertical gradient area under the smooth Bezier curve
+    cr.new_path();
+    cr.move_to(coords[0].0, strip_y - 1.0);
+    cr.line_to(coords[0].0, coords[0].1);
+    for i in 0..(n - 1) {
+        let (x0, y0) = coords[i];
+        let (x1, y1) = coords[i + 1];
+        let mid_x = (x0 + x1) * 0.5;
+        cr.curve_to(mid_x, y0, mid_x, y1, x1, y1);
+    }
+    cr.line_to(coords[n - 1].0, strip_y - 1.0);
+    cr.close_path();
 
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
+    let area_grad = LinearGradient::new(0.0, curve_top, 0.0, strip_y);
+    area_grad.add_color_stop_rgba(0.0, 186.0 / 255.0, 230.0 / 255.0, 253.0 / 255.0, 0.24);
+    area_grad.add_color_stop_rgba(0.75, 56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.06);
+    area_grad.add_color_stop_rgba(1.0, 56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.01);
+    let _ = cr.set_source(&area_grad);
+    let _ = cr.fill();
+
+    // Delicate vertical drop hairlines from each node to the pill strip
+    for &(x, y) in &coords {
+        let drop_grad = LinearGradient::new(x, y + 3.0, x, strip_y);
+        drop_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.40);
+        drop_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.08);
+        let _ = cr.set_source(&drop_grad);
+        cr.set_line_width(0.85);
+        cr.move_to(x, y + 3.0);
+        cr.line_to(x, strip_y);
+        let _ = cr.stroke();
+    }
+
+    // Soft outer glow under main Bezier curve
+    cr.new_path();
+    cr.move_to(coords[0].0, coords[0].1);
+    for i in 0..(n - 1) {
+        let (x0, y0) = coords[i];
+        let (x1, y1) = coords[i + 1];
+        let mid_x = (x0 + x1) * 0.5;
+        cr.curve_to(mid_x, y0, mid_x, y1, x1, y1);
+    }
+    cr.set_source_rgba(125.0 / 255.0, 211.0 / 255.0, 252.0 / 255.0, 0.22);
+    cr.set_line_width(4.5);
+    let _ = cr.stroke_preserve();
+
+    // Crisp bright white primary Bezier curve
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
+    cr.set_line_width(2.0);
+    let _ = cr.stroke();
+
+    // Subtle rightward continuation arrow
+    if let (Some(&(_, y_prev)), Some(&(x_last, y_last))) = (coords.get(n - 2), coords.last()) {
+        let dy = (y_last - y_prev) * 0.25;
+        let tip_x = (x_last + 11.0).min(w - 3.0);
+        let tip_y = (y_last + dy).clamp(curve_top, curve_bot);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.84);
         cr.set_line_width(1.6);
         cr.move_to(x_last, y_last);
         cr.line_to(tip_x, tip_y);
         let _ = cr.stroke();
 
         let ang = (tip_y - y_last).atan2(tip_x - x_last);
-        let wing = 4.2;
+        let wing = 3.6;
         cr.move_to(
             tip_x - wing * (ang - 0.58).cos(),
             tip_y - wing * (ang - 0.58).sin(),
@@ -182,12 +209,44 @@ fn draw_weather_chart(cr: &Context, w: f64, h: f64, points: &[(String, f64)]) {
         let _ = cr.stroke();
     }
 
-    // Crisp white node dots
-    for (x, y) in &coords {
+    // Layered glowing node dots + mini top weather icons + bottom timestamp & wind arrow
+    cr.select_font_face(
+        "Inter",
+        gtk4::cairo::FontSlant::Normal,
+        gtk4::cairo::FontWeight::Normal,
+    );
+    cr.set_font_size(7.2);
+    let strip_cy = strip_y + strip_h * 0.5;
+    let slot_w = (w - 4.0) / (n as f64);
+
+    for (i, ((x, y), pt)) in coords.iter().zip(points.iter()).enumerate() {
+        // Mini monochrome condition icon above node
+        draw_monochrome_weather_icon(cr, *x - icon_size * 0.5, icon_y, icon_size, pt.icon_name);
+
+        // Glowing node halo + crisp white core dot
         cr.new_path();
-        cr.arc(*x, *y, 3.0, 0.0, 2.0 * PI);
+        cr.arc(*x, *y, 4.9, 0.0, 2.0 * PI);
+        cr.set_source_rgba(186.0 / 255.0, 230.0 / 255.0, 253.0 / 255.0, 0.22);
+        let _ = cr.fill();
+
+        cr.new_path();
+        cr.arc(*x, *y, 2.6, 0.0, 2.0 * PI);
         cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
         let _ = cr.fill();
+
+        // Slot-centered timestamp + rotated monochrome wind-direction arrow inside pill strip
+        let slot_cx = 2.0 + (i as f64 + 0.5) * slot_w;
+        let tw = cr.text_extents(&pt.label).map(|e| e.width()).unwrap_or(20.0);
+        let arrow_r = 2.9;
+        let gap = 3.0;
+        let pair_w = tw + gap + arrow_r * 2.0;
+        let text_x = (slot_cx - pair_w * 0.5).clamp(4.0, (w - pair_w - 4.0).max(4.0));
+        cr.set_source_rgba(241.0 / 255.0, 245.0 / 255.0, 249.0 / 255.0, 0.88);
+        cr.move_to(text_x, strip_cy + 2.5);
+        let _ = cr.show_text(&pt.label);
+
+        let arrow_cx = text_x + tw + gap + arrow_r;
+        draw_wind_arrow(cr, arrow_cx, strip_cy, arrow_r, pt.wind_deg);
     }
 }
 
@@ -389,7 +448,7 @@ impl RightFrameBox {
 
         let weather_rx = weather::spawn_weather_poller();
         let me_media = self.clone();
-        glib::timeout_add_local(Duration::from_millis(1200), move || {
+        glib::timeout_add_local(Duration::from_millis(3000), move || {
             let mut got_weather = false;
             while let Ok(w) = weather_rx.try_recv() {
                 if *me_media.weather.borrow() != Some(w.clone()) {
@@ -527,17 +586,26 @@ impl RightFrameBox {
                 m.can_prev,
                 m.can_next
             ),
-            HeroItem::Weather(w) => format!(
-                "w:{idx}/{total}:{}|{}|{}|{}|{}|{}|{}|{}",
-                w.ready,
-                w.city,
-                w.temp_c,
-                w.feels_c,
-                w.humidity,
-                w.wind_kmh,
-                w.condition,
-                w.hourly.len()
-            ),
+            HeroItem::Weather(w) => {
+                let first_h = w
+                    .hourly
+                    .first()
+                    .map(|p| format!("{}:{:.0}", p.icon_name, p.wind_deg))
+                    .unwrap_or_default();
+                format!(
+                    "w:{idx}/{total}:{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    w.ready,
+                    w.city,
+                    w.temp_c,
+                    w.feels_c,
+                    w.humidity,
+                    w.wind_kmh,
+                    w.icon_name,
+                    w.condition,
+                    w.hourly.len(),
+                    first_h
+                )
+            }
         }
     }
 
@@ -825,13 +893,22 @@ impl RightFrameBox {
         host.append(&right);
     }
 
-    /// State 4: Live Weather Widget (large clean weather icon + temp/city header + hourly curve)
+    /// State 4: Live Weather Widget (monochrome vector icon + temp/city header + volumetric hourly timeline)
     fn render_weather(&self, host: &gtk4::Box, state: WeatherState) {
-        let img = Image::from_icon_name(state.icon_name);
-        img.set_pixel_size(84);
-        img.set_halign(Align::Center);
-        img.set_valign(Align::Center);
-        img.set_size_request(HERO_VISUAL_SIZE, HERO_VISUAL_SIZE);
+        let icon_name = state.icon_name;
+        let icon_area = DrawingArea::builder()
+            .content_width(HERO_VISUAL_SIZE)
+            .content_height(HERO_VISUAL_SIZE)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .can_target(false)
+            .build();
+        icon_area.set_draw_func(move |_, cr, w, h| {
+            let side = (w.min(h) as f64 - 8.0).max(16.0);
+            let ox = (w as f64 - side) * 0.5;
+            let oy = (h as f64 - side) * 0.5;
+            draw_monochrome_weather_icon(cr, ox, oy, side, icon_name);
+        });
 
         let temp_str = if !state.ready {
             "--°C".to_string()
@@ -872,7 +949,7 @@ impl RightFrameBox {
         if state.ready && state.hourly.len() >= 2 {
             let pts = state.hourly;
             let chart = DrawingArea::builder()
-                .content_height(52)
+                .content_height(64)
                 .hexpand(true)
                 .halign(Align::Fill)
                 .valign(Align::Fill)
@@ -906,7 +983,7 @@ impl RightFrameBox {
             )));
         }
 
-        host.append(&img);
+        host.append(&icon_area);
         host.append(&inner);
     }
 

@@ -457,6 +457,36 @@ sync_oneos_files_from_repo() {
     if [ -f "${src}/scripts/debrand-apps.py" ] && command -v python3 >/dev/null 2>&1; then
         python3 "${src}/scripts/debrand-apps.py" /usr/share/applications /usr/share/applications >/dev/null 2>&1 || true
     fi
+
+    # Ensure Nautilus thumbnailers & Online Accounts stack exist on existing installs.
+    if [ -x "$APK_BIN" ]; then
+        missing_pkgs=""
+        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server; do
+            "$APK_BIN" info -e "$pkg" >/dev/null 2>&1 || missing_pkgs="${missing_pkgs} ${pkg}"
+        done
+        if [ -n "$missing_pkgs" ]; then
+            log "Installing missing thumbnailer / Online Accounts packages:${missing_pkgs}"
+            # shellcheck disable=SC2086
+            "$APK_BIN" add --no-cache $missing_pkgs >/dev/null 2>&1 || true
+        fi
+        chown 0:0 "$APK_BIN" 2>/dev/null || true
+        chmod 0700 "$APK_BIN" 2>/dev/null || true
+    fi
+
+    # Ensure Google OAuth2 callback handlers stay mapped to GOA without clobbering user MIME choices.
+    for mfile in /etc/skel/.config/mimeapps.list /home/*/.config/mimeapps.list; do
+        [ -f "$mfile" ] || continue
+        for mline in \
+            'x-scheme-handler/goa-oauth2=org.gnome.OnlineAccounts.OAuth2.desktop' \
+            'x-scheme-handler/com.googleusercontent.apps.44438659992-7kgjeitenc16ssihbtdjbgguch7ju55s=org.gnome.OnlineAccounts.OAuth2.desktop'; do
+            grep -qxF "$mline" "$mfile" 2>/dev/null || printf '%s\n' "$mline" >> "$mfile"
+        done
+        if [ "$mfile" != "/etc/skel/.config/mimeapps.list" ]; then
+            u="$(basename "$(dirname "$(dirname "$mfile")")")"
+            chown "${u}:${u}" "$mfile" 2>/dev/null || true
+        fi
+    done
+
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
     command -v gtk4-update-icon-cache >/dev/null 2>&1 && gtk4-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true

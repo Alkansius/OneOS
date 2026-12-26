@@ -20,7 +20,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, DrawingArea, Label, Orientation, Overlay};
 
-const CPU_HISTORY_LEN: usize = 40;
+const CPU_HISTORY_LEN: usize = 32;
+const MAX_CPU_LINES: usize = 8;
 const RAM_BAR_W: i32 = 28;
 const RAM_BAR_H: i32 = 62;
 const STORAGE_ARC_W: i32 = 76;
@@ -42,7 +43,8 @@ struct StorageSnapshot {
 }
 
 struct SamplerState {
-    cpu_prev: Option<CpuSample>,
+    cpu_prev_total: Option<CpuSample>,
+    cpu_prev_cores: Vec<CpuSample>,
     last_storage_at: Option<Instant>,
     storage: StorageSnapshot,
 }
@@ -96,13 +98,9 @@ fn read_gpu_usage() -> f64 {
     best_busy.or(best_freq_ratio).unwrap_or(0.0)
 }
 
-fn read_cpu_sample() -> Option<CpuSample> {
-    let content = fs::read_to_string("/proc/stat").ok()?;
-    let line = content.lines().next()?;
+fn parse_cpu_line(line: &str) -> Option<CpuSample> {
     let mut parts = line.split_whitespace();
-    if parts.next()? != "cpu" {
-        return None;
-    }
+    let _label = parts.next()?;
     let vals: Vec<u64> = parts.filter_map(|s| s.parse::<u64>().ok()).collect();
     if vals.len() < 4 {
         return None;
@@ -110,6 +108,57 @@ fn read_cpu_sample() -> Option<CpuSample> {
     let total: u64 = vals.iter().sum();
     let idle = vals[3].saturating_add(*vals.get(4).unwrap_or(&0));
     Some(CpuSample { total, idle })
+}
+
+fn read_cpu_samples() -> (Option<CpuSample>, Vec<CpuSample>) {
+    let Ok(content) = fs::read_to_string("/proc/stat") else {
+        return (None, Vec::new());
+    };
+    let mut total = None;
+    let mut cores = Vec::new();
+    for line in content.lines() {
+        if line.starts_with("cpu ") {
+            total = parse_cpu_line(line);
+        } else if let Some(rest) = line.strip_prefix("cpu")
+            && rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && let Some(sample) = parse_cpu_line(line)
+        {
+            cores.push(sample);
+        } else if !cores.is_empty() && !line.starts_with("cpu") {
+            break;
+        }
+    }
+    if cores.is_empty()
+        && let Some(tot) = total
+    {
+        cores.push(tot);
+    }
+    (total, cores)
+}
+
+fn sample_delta_frac(cur: CpuSample, prev: CpuSample) -> f64 {
+    let dt = cur.total.saturating_sub(prev.total);
+    let di = cur.idle.saturating_sub(prev.idle);
+    if dt > 0 {
+        (dt.saturating_sub(di) as f64 / dt as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn bucket_core_fracs(core_fracs: &[f64], num_lines: usize) -> Vec<f64> {
+    if core_fracs.is_empty() || num_lines == 0 {
+        return vec![0.0; num_lines.max(1)];
+    }
+    let mut out = Vec::with_capacity(num_lines);
+    let len = core_fracs.len();
+    for b in 0..num_lines {
+        let start = b * len / num_lines;
+        let end = ((b + 1) * len / num_lines).max(start + 1).min(len);
+        let sum: f64 = core_fracs[start..end].iter().sum();
+        out.push((sum / (end - start) as f64).clamp(0.0, 1.0));
+    }
+    out
 }
 
 /// Returns `(used_fraction, free_gb, used_gb, total_gb)`.
@@ -290,29 +339,20 @@ fn draw_storage_arc(cr: &Context, w: f64, h: f64, frac: f64) {
     }
 }
 
-fn draw_area_chart(
-    cr: &Context,
-    w: f64,
-    h: f64,
-    history: &VecDeque<f64>,
-    fill_rgb: (f64, f64, f64),
-    stroke_rgb: (f64, f64, f64),
-) {
-    cr.set_antialias(Antialias::Best);
-    cr.set_line_join(LineJoin::Round);
-    cr.set_line_cap(LineCap::Round);
+fn trace_smooth_bezier(cr: &Context, coords: &[(f64, f64)]) {
+    if coords.len() < 2 {
+        return;
+    }
+    cr.move_to(coords[0].0, coords[0].1);
+    for i in 0..(coords.len() - 1) {
+        let (x0, y0) = coords[i];
+        let (x1, y1) = coords[i + 1];
+        let mid_x = (x0 + x1) * 0.5;
+        cr.curve_to(mid_x, y0, mid_x, y1, x1, y1);
+    }
+}
 
-    let (ar, ag, ab) = fill_rgb;
-    let (br, bg, bb) = stroke_rgb;
-
-    let left_pad = 18.0;
-    let top_pad = 3.0;
-    let right_pad = 2.0;
-    let bot_pad = 3.0;
-    let pw = (w - left_pad - right_pad).max(10.0);
-    let ph = (h - top_pad - bot_pad).max(8.0);
-
-    // Subtle Y-axis labels & horizontal gridlines
+fn draw_chart_grid(cr: &Context, left_pad: f64, top_pad: f64, pw: f64, ph: f64) {
     cr.select_font_face(
         "Inter",
         gtk4::cairo::FontSlant::Normal,
@@ -343,6 +383,121 @@ fn draw_area_chart(
     cr.line_to(left_pad, top_pad + ph);
     cr.line_to(left_pad + pw, top_pad + ph);
     let _ = cr.stroke();
+}
+
+fn draw_cpu_multicore_chart(cr: &Context, w: f64, h: f64, histories: &[VecDeque<f64>]) {
+    cr.set_antialias(Antialias::Best);
+    cr.set_line_join(LineJoin::Round);
+    cr.set_line_cap(LineCap::Round);
+
+    let left_pad = 18.0;
+    let top_pad = 3.0;
+    let right_pad = 2.0;
+    let bot_pad = 3.0;
+    let pw = (w - left_pad - right_pad).max(10.0);
+    let ph = (h - top_pad - bot_pad).max(8.0);
+    draw_chart_grid(cr, left_pad, top_pad, pw, ph);
+
+    let Some(first) = histories.first() else {
+        return;
+    };
+    let n = first.len();
+    if n < 2 {
+        return;
+    }
+
+    let step_x = pw / (n.saturating_sub(1).max(1) as f64);
+    let base_y = top_pad + ph;
+    let pal = accent::current_accent();
+    let palette: [(f64, f64, f64); 8] = [
+        pal.bright_rgb,
+        (0.76, 0.94, 1.0),
+        (0.32, 0.88, 0.74),
+        (0.66, 0.76, 1.0),
+        (0.45, 0.92, 0.95),
+        (0.86, 0.92, 0.98),
+        (0.26, 0.78, 0.88),
+        (0.55, 0.84, 0.96),
+    ];
+
+    // Subtle max-envelope area fill for clean volumetric depth
+    let env_coords: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let max_v = histories
+                .iter()
+                .filter_map(|hist| hist.get(i).copied())
+                .fold(0.0f64, f64::max);
+            (
+                left_pad + i as f64 * step_x,
+                top_pad + ph * (1.0 - max_v.clamp(0.0, 1.0)),
+            )
+        })
+        .collect();
+    cr.new_path();
+    cr.move_to(left_pad, base_y);
+    cr.line_to(env_coords[0].0, env_coords[0].1);
+    for i in 0..(n - 1) {
+        let (x0, y0) = env_coords[i];
+        let (x1, y1) = env_coords[i + 1];
+        let mid_x = (x0 + x1) * 0.5;
+        cr.curve_to(mid_x, y0, mid_x, y1, x1, y1);
+    }
+    cr.line_to(env_coords[n - 1].0, base_y);
+    cr.close_path();
+
+    let fill = LinearGradient::new(0.0, top_pad, 0.0, base_y);
+    fill.add_color_stop_rgba(0.0, pal.bright_rgb.0, pal.bright_rgb.1, pal.bright_rgb.2, 0.24);
+    fill.add_color_stop_rgba(1.0, pal.rgb.0, pal.rgb.1, pal.rgb.2, 0.02);
+    let _ = cr.set_source(&fill);
+    let _ = cr.fill();
+
+    // Distinct smooth cubic Bezier curve per CPU core/bucket
+    let line_w = if histories.len() <= 4 { 1.4 } else { 1.1 };
+    for (idx, hist) in histories.iter().enumerate() {
+        if hist.len() < 2 {
+            continue;
+        }
+        let coords: Vec<(f64, f64)> = hist
+            .iter()
+            .enumerate()
+            .map(|(i, val)| {
+                (
+                    left_pad + i as f64 * step_x,
+                    top_pad + ph * (1.0 - val.clamp(0.0, 1.0)),
+                )
+            })
+            .collect();
+        let (r, g, b) = palette[idx % palette.len()];
+        cr.new_path();
+        trace_smooth_bezier(cr, &coords);
+        cr.set_source_rgba(r, g, b, if idx < 2 { 0.96 } else { 0.80 });
+        cr.set_line_width(line_w);
+        let _ = cr.stroke();
+    }
+}
+
+fn draw_area_chart(
+    cr: &Context,
+    w: f64,
+    h: f64,
+    history: &VecDeque<f64>,
+    fill_rgb: (f64, f64, f64),
+    stroke_rgb: (f64, f64, f64),
+) {
+    cr.set_antialias(Antialias::Best);
+    cr.set_line_join(LineJoin::Round);
+    cr.set_line_cap(LineCap::Round);
+
+    let (ar, ag, ab) = fill_rgb;
+    let (br, bg, bb) = stroke_rgb;
+
+    let left_pad = 18.0;
+    let top_pad = 3.0;
+    let right_pad = 2.0;
+    let bot_pad = 3.0;
+    let pw = (w - left_pad - right_pad).max(10.0);
+    let ph = (h - top_pad - bot_pad).max(8.0);
+    draw_chart_grid(cr, left_pad, top_pad, pw, ph);
 
     if history.len() < 2 {
         return;
@@ -350,39 +505,43 @@ fn draw_area_chart(
 
     let n = history.len();
     let step_x = pw / (n.saturating_sub(1).max(1) as f64);
-
-    // Filled gradient area under curve
-    cr.new_path();
     let base_y = top_pad + ph;
+    let coords: Vec<(f64, f64)> = history
+        .iter()
+        .enumerate()
+        .map(|(i, val)| {
+            (
+                left_pad + i as f64 * step_x,
+                top_pad + ph * (1.0 - val.clamp(0.0, 1.0)),
+            )
+        })
+        .collect();
+
+    // Filled gradient area under smooth Bezier curve
+    cr.new_path();
     cr.move_to(left_pad, base_y);
-    for (i, val) in history.iter().enumerate() {
-        let x = left_pad + i as f64 * step_x;
-        let y = top_pad + ph * (1.0 - val.clamp(0.0, 1.0));
-        cr.line_to(x, y);
+    cr.line_to(coords[0].0, coords[0].1);
+    for i in 0..(n - 1) {
+        let (x0, y0) = coords[i];
+        let (x1, y1) = coords[i + 1];
+        let mid_x = (x0 + x1) * 0.5;
+        cr.curve_to(mid_x, y0, mid_x, y1, x1, y1);
     }
-    cr.line_to(left_pad + (n - 1) as f64 * step_x, base_y);
+    cr.line_to(coords[n - 1].0, base_y);
     cr.close_path();
 
     let fill = LinearGradient::new(0.0, top_pad, 0.0, base_y);
-    fill.add_color_stop_rgba(0.0, br, bg, bb, 0.54);
-    fill.add_color_stop_rgba(0.65, ar, ag, ab, 0.22);
+    fill.add_color_stop_rgba(0.0, br, bg, bb, 0.46);
+    fill.add_color_stop_rgba(0.65, ar, ag, ab, 0.18);
     fill.add_color_stop_rgba(1.0, ar, ag, ab, 0.02);
     let _ = cr.set_source(&fill);
     let _ = cr.fill();
 
-    // Crisp bright top stroke line
+    // Crisp bright top smooth Bezier stroke
     cr.new_path();
-    for (i, val) in history.iter().enumerate() {
-        let x = left_pad + i as f64 * step_x;
-        let y = top_pad + ph * (1.0 - val.clamp(0.0, 1.0));
-        if i == 0 {
-            cr.move_to(x, y);
-        } else {
-            cr.line_to(x, y);
-        }
-    }
+    trace_smooth_bezier(cr, &coords);
     cr.set_source_rgba(br, bg, bb, 0.96);
-    cr.set_line_width(1.3);
+    cr.set_line_width(1.35);
     let _ = cr.stroke();
 }
 
@@ -402,9 +561,10 @@ pub struct ResourceWidgetBox {
     storage_target: Rc<Cell<f64>>,
     cpu_area: DrawingArea,
     cpu_pct_lbl: Label,
-    cpu_history: Rc<RefCell<VecDeque<f64>>>,
-    cpu_display_last: Rc<Cell<f64>>,
-    cpu_target_last: Rc<Cell<f64>>,
+    cpu_histories: Rc<RefCell<Vec<VecDeque<f64>>>>,
+    cpu_display_last: Rc<RefCell<Vec<f64>>>,
+    cpu_target_last: Rc<RefCell<Vec<f64>>>,
+    cpu_num_lines: usize,
     gpu_area: DrawingArea,
     gpu_pct_lbl: Label,
     gpu_history: Rc<RefCell<VecDeque<f64>>>,
@@ -530,16 +690,26 @@ impl ResourceWidgetBox {
         storage_col.append(&storage_overlay);
         storage_col.append(&storage_sub_lbl);
 
-        // --- 3. Stacked Processor + GPU Real-Time Scrolling Area Charts ---
-        let mut init_cpu_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
+        // --- 3. Stacked Per-Core Processor + GPU Smooth Bezier Charts ---
+        let (init_cpu_total, init_cpu_cores) = read_cpu_samples();
+        let detected_cores = init_cpu_cores.len().max(1);
+        let cpu_num_lines = detected_cores.clamp(1, MAX_CPU_LINES);
+
+        let mut init_cpu_histories = Vec::with_capacity(cpu_num_lines);
+        for _ in 0..cpu_num_lines {
+            let mut d = VecDeque::with_capacity(CPU_HISTORY_LEN);
+            for _ in 0..CPU_HISTORY_LEN {
+                d.push_back(0.0);
+            }
+            init_cpu_histories.push(d);
+        }
         let mut init_gpu_hist = VecDeque::with_capacity(CPU_HISTORY_LEN);
         for _ in 0..CPU_HISTORY_LEN {
-            init_cpu_hist.push_back(0.0);
             init_gpu_hist.push_back(0.0);
         }
-        let cpu_history = Rc::new(RefCell::new(init_cpu_hist));
-        let cpu_display_last = Rc::new(Cell::new(0.0f64));
-        let cpu_target_last = Rc::new(Cell::new(0.0f64));
+        let cpu_histories = Rc::new(RefCell::new(init_cpu_histories));
+        let cpu_display_last = Rc::new(RefCell::new(vec![0.0f64; cpu_num_lines]));
+        let cpu_target_last = Rc::new(RefCell::new(vec![0.0f64; cpu_num_lines]));
 
         let cpu_area = DrawingArea::builder()
             .content_width(SPARK_CHART_W)
@@ -549,20 +719,17 @@ impl ResourceWidgetBox {
             .valign(Align::Center)
             .can_target(false)
             .build();
-        let cpu_hist_draw = Rc::clone(&cpu_history);
+        let cpu_hist_draw = Rc::clone(&cpu_histories);
         cpu_area.set_draw_func(move |_, cr, w, h| {
-            let pal = accent::current_accent();
-            draw_area_chart(
-                cr,
-                w as f64,
-                h as f64,
-                &cpu_hist_draw.borrow(),
-                pal.rgb,
-                pal.bright_rgb,
-            );
+            draw_cpu_multicore_chart(cr, w as f64, h as f64, &cpu_hist_draw.borrow());
         });
 
-        let cpu_title = Label::new(Some("Processor"));
+        let cpu_title_text = if detected_cores > 1 {
+            format!("Processor · {detected_cores}C")
+        } else {
+            "Processor".to_string()
+        };
+        let cpu_title = Label::new(Some(&cpu_title_text));
         cpu_title.add_css_class("oneos-res-title");
         cpu_title.set_halign(Align::Start);
         cpu_title.set_hexpand(true);
@@ -634,7 +801,8 @@ impl ResourceWidgetBox {
 
         let initial_storage = read_root_storage();
         let sampler = Rc::new(RefCell::new(SamplerState {
-            cpu_prev: read_cpu_sample(),
+            cpu_prev_total: init_cpu_total,
+            cpu_prev_cores: init_cpu_cores,
             last_storage_at: Some(Instant::now()),
             storage: initial_storage,
         }));
@@ -654,9 +822,10 @@ impl ResourceWidgetBox {
             storage_target,
             cpu_area,
             cpu_pct_lbl,
-            cpu_history,
+            cpu_histories,
             cpu_display_last,
             cpu_target_last,
+            cpu_num_lines,
             gpu_area,
             gpu_pct_lbl,
             gpu_history,
@@ -675,7 +844,7 @@ impl ResourceWidgetBox {
 
     pub fn start_polling(&self) {
         let this = self.clone();
-        glib::timeout_add_local(Duration::from_secs(1), move || {
+        glib::timeout_add_local(Duration::from_secs(3), move || {
             this.refresh();
             glib::ControlFlow::Continue
         });
@@ -694,13 +863,13 @@ impl ResourceWidgetBox {
         }
         let me = self.clone();
         let src_ref = Rc::clone(&self.anim_source);
-        let id = glib::timeout_add_local(Duration::from_millis(16), move || {
+        let id = glib::timeout_add_local(Duration::from_millis(33), move || {
             let mut moving = false;
 
             let rc = me.ram_cur.get();
             let rt = me.ram_target.get();
-            if (rt - rc).abs() > 0.0015 {
-                me.ram_cur.set(rc + (rt - rc) * 0.20);
+            if (rt - rc).abs() > 0.004 {
+                me.ram_cur.set(rc + (rt - rc) * 0.15);
                 me.ram_area.queue_draw();
                 moving = true;
             } else {
@@ -709,35 +878,43 @@ impl ResourceWidgetBox {
 
             let sc = me.storage_cur.get();
             let st = me.storage_target.get();
-            if (st - sc).abs() > 0.0015 {
-                me.storage_cur.set(sc + (st - sc) * 0.16);
+            if (st - sc).abs() > 0.004 {
+                me.storage_cur.set(sc + (st - sc) * 0.15);
                 me.storage_area.queue_draw();
                 moving = true;
             } else {
                 me.storage_cur.set(st);
             }
 
-            let cc = me.cpu_display_last.get();
-            let ct = me.cpu_target_last.get();
-            if (ct - cc).abs() > 0.002 {
-                let next = cc + (ct - cc) * 0.22;
-                me.cpu_display_last.set(next);
-                if let Some(back) = me.cpu_history.borrow_mut().back_mut() {
-                    *back = next;
+            let mut cpu_moved = false;
+            {
+                let mut disp = me.cpu_display_last.borrow_mut();
+                let tgt = me.cpu_target_last.borrow();
+                let mut hists = me.cpu_histories.borrow_mut();
+                for i in 0..disp.len().min(tgt.len()).min(hists.len()) {
+                    let cc = disp[i];
+                    let ct = tgt[i];
+                    let next = if (ct - cc).abs() > 0.004 {
+                        cpu_moved = true;
+                        cc + (ct - cc) * 0.15
+                    } else {
+                        ct
+                    };
+                    disp[i] = next;
+                    if let Some(back) = hists[i].back_mut() {
+                        *back = next;
+                    }
                 }
+            }
+            if cpu_moved {
                 me.cpu_area.queue_draw();
                 moving = true;
-            } else {
-                me.cpu_display_last.set(ct);
-                if let Some(back) = me.cpu_history.borrow_mut().back_mut() {
-                    *back = ct;
-                }
             }
 
             let gc = me.gpu_display_last.get();
             let gt = me.gpu_target_last.get();
-            if (gt - gc).abs() > 0.002 {
-                let next = gc + (gt - gc) * 0.22;
+            if (gt - gc).abs() > 0.004 {
+                let next = gc + (gt - gc) * 0.15;
                 me.gpu_display_last.set(next);
                 if let Some(back) = me.gpu_history.borrow_mut().back_mut() {
                     *back = next;
@@ -765,44 +942,51 @@ impl ResourceWidgetBox {
     fn refresh(&self) {
         let mut st = self.sampler.borrow_mut();
 
-        // CPU
-        let cpu_frac = if let Some(cur) = read_cpu_sample() {
-            let frac = if let Some(prev) = st.cpu_prev {
-                let dt = cur.total.saturating_sub(prev.total);
-                let di = cur.idle.saturating_sub(prev.idle);
-                if dt > 0 {
-                    dt.saturating_sub(di) as f64 / dt as f64
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
-            st.cpu_prev = Some(cur);
-            frac.clamp(0.0, 1.0)
+        // CPU (aggregate label + per-core smooth EMA histories)
+        let (cur_total, cur_cores) = read_cpu_samples();
+        let cpu_total_frac = if let (Some(cur), Some(prev)) = (cur_total, st.cpu_prev_total) {
+            sample_delta_frac(cur, prev)
         } else {
             0.0
         };
-        let cpu_pct = (cpu_frac * 100.0).round() as u32;
+        st.cpu_prev_total = cur_total;
+        let cpu_pct = (cpu_total_frac * 100.0).round() as u32;
         self.cpu_pct_lbl.set_text(&format!("{cpu_pct}%"));
-        let prev_val = {
-            let mut h = self.cpu_history.borrow_mut();
-            let pv = self.cpu_target_last.get();
-            if let Some(back) = h.back_mut() {
-                *back = pv;
-            }
-            if h.len() >= CPU_HISTORY_LEN {
-                h.pop_front();
-            }
-            h.push_back(pv);
-            pv
-        };
-        self.cpu_display_last.set(prev_val);
-        self.cpu_target_last.set(cpu_frac);
 
-        // GPU (multi-vendor AMD amdgpu / Intel i915 & xe)
-        let gpu_frac = read_gpu_usage();
-        let gpu_pct = (gpu_frac * 100.0).round() as u32;
+        let mut core_fracs = Vec::with_capacity(cur_cores.len());
+        for (i, &cur) in cur_cores.iter().enumerate() {
+            let frac = st
+                .cpu_prev_cores
+                .get(i)
+                .map(|&prev| sample_delta_frac(cur, prev))
+                .unwrap_or(0.0);
+            core_fracs.push(frac);
+        }
+        st.cpu_prev_cores = cur_cores;
+        let bucketed = bucket_core_fracs(&core_fracs, self.cpu_num_lines);
+        {
+            let mut hists = self.cpu_histories.borrow_mut();
+            let mut disp = self.cpu_display_last.borrow_mut();
+            let mut tgt = self.cpu_target_last.borrow_mut();
+            for i in 0..self.cpu_num_lines {
+                let pv = tgt[i];
+                let raw = bucketed[i];
+                let smoothed = pv * 0.30 + raw * 0.70;
+                if let Some(back) = hists[i].back_mut() {
+                    *back = pv;
+                }
+                if hists[i].len() >= CPU_HISTORY_LEN {
+                    hists[i].pop_front();
+                }
+                hists[i].push_back(pv);
+                disp[i] = pv;
+                tgt[i] = smoothed;
+            }
+        }
+
+        // GPU (multi-vendor AMD amdgpu / Intel i915 & xe, EMA smoothed)
+        let gpu_raw = read_gpu_usage();
+        let gpu_pct = (gpu_raw * 100.0).round() as u32;
         self.gpu_pct_lbl.set_text(&format!("{gpu_pct}%"));
         let prev_gpu = {
             let mut h = self.gpu_history.borrow_mut();
@@ -816,8 +1000,9 @@ impl ResourceWidgetBox {
             h.push_back(pv);
             pv
         };
+        let gpu_smoothed = prev_gpu * 0.30 + gpu_raw * 0.70;
         self.gpu_display_last.set(prev_gpu);
-        self.gpu_target_last.set(gpu_frac);
+        self.gpu_target_last.set(gpu_smoothed);
 
         // RAM
         let (ram_frac, free_gb, used_gb, _total_gb) = read_mem_usage();
@@ -827,10 +1012,10 @@ impl ResourceWidgetBox {
         self.ram_used_lbl
             .set_text(&format!("Used: {}", format_gb_short(used_gb)));
 
-        // Storage (refresh every 10s to keep idle overhead near zero)
+        // Storage (refresh every 30s to keep idle overhead near zero)
         let need_storage = st
             .last_storage_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
         if need_storage {
             st.storage = read_root_storage();
             st.last_storage_at = Some(Instant::now());

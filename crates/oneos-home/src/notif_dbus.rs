@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gtk4::gdk_pixbuf::{Colorspace, Pixbuf};
 use gtk4::gio;
+use gtk4::gio::prelude::SettingsExt;
 use gtk4::glib;
 use gtk4::glib::prelude::ToVariant;
 
@@ -95,6 +96,102 @@ const INTROSPECTION_XML: &str = r#"
 </node>
 "#;
 
+const GTK_NOTIF_XML: &str = r#"
+<node>
+  <interface name="org.gtk.Notifications">
+    <method name="AddNotification">
+      <arg direction="in" name="app_id" type="s"/>
+      <arg direction="in" name="id" type="s"/>
+      <arg direction="in" name="notification" type="a{sv}"/>
+    </method>
+    <method name="RemoveNotification">
+      <arg direction="in" name="app_id" type="s"/>
+      <arg direction="in" name="id" type="s"/>
+    </method>
+  </interface>
+</node>
+"#;
+
+fn notifications_muted_by_dnd() -> bool {
+    let Some(src) = gio::SettingsSchemaSource::default() else {
+        return false;
+    };
+    if src.lookup("org.gnome.desktop.notifications", true).is_none() {
+        return false;
+    }
+    let gs = gio::Settings::new("org.gnome.desktop.notifications");
+    !gs.boolean("show-banners")
+}
+
+fn friendly_app_name(app_name: &str, desktop_entry: Option<&str>) -> String {
+    let trimmed = app_name.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    if let Some(entry) = desktop_entry {
+        let stem = entry
+            .trim()
+            .trim_end_matches(".desktop")
+            .rsplit('.')
+            .next()
+            .unwrap_or(entry.trim());
+        if !stem.is_empty() {
+            let mut chars = stem.chars();
+            if let Some(first) = chars.next() {
+                let mut s = first.to_uppercase().to_string();
+                s.push_str(chars.as_str());
+                return s;
+            }
+        }
+    }
+    "OneOS".to_string()
+}
+
+fn strip_file_uri(raw: &str) -> String {
+    raw.strip_prefix("file://").unwrap_or(raw).to_string()
+}
+
+fn extract_gtk_icon_field(val: &glib::Variant) -> (Option<String>, Option<String>) {
+    // GLib serialized GIcon can be `(sv)` like `("themed", <["name", ...]>)` or `("file", <"/path">)`
+    if val.n_children() >= 2
+        && let Some(kind) = val.child_value(0).get::<String>()
+    {
+        let payload = val.child_value(1);
+        let inner = payload.as_variant().unwrap_or(payload);
+        match kind.as_str() {
+            "themed" => {
+                if let Some(names) = inner.get::<Vec<String>>()
+                    && let Some(first) = names.into_iter().find(|s| !s.trim().is_empty())
+                {
+                    return (Some(first), None);
+                }
+                if let Some(s) = inner.get::<String>()
+                    && !s.trim().is_empty()
+                {
+                    return (Some(s), None);
+                }
+            }
+            "file" => {
+                if let Some(s) = inner.get::<String>()
+                    && !s.trim().is_empty()
+                {
+                    return (None, Some(strip_file_uri(s.trim())));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = val.get::<String>() {
+        let t = s.trim();
+        if t.starts_with('/') || t.starts_with("file://") {
+            return (None, Some(strip_file_uri(t)));
+        } else if !t.is_empty() {
+            return (Some(t.to_string()), None);
+        }
+    }
+    (None, None)
+}
+
 fn save_image_data_hint(val: &glib::Variant, notif_id: u32) -> Option<String> {
     if val.n_children() != 7 {
         return None;
@@ -116,7 +213,20 @@ fn save_image_data_hint(val: &glib::Variant, notif_id: u32) -> Option<String> {
     }
     let min_len = ((height - 1) * rowstride + width * channels) as usize;
     let raw_v = val.child_value(6);
-    let data = raw_v.fixed_array::<u8>().ok()?;
+    let owned_buf;
+    let data: &[u8] = if let Ok(slice) = raw_v.fixed_array::<u8>() {
+        slice
+    } else {
+        let n = raw_v.n_children();
+        let mut tmp = Vec::with_capacity(n);
+        for i in 0..n {
+            if let Some(b) = raw_v.child_value(i).get::<u8>() {
+                tmp.push(b);
+            }
+        }
+        owned_buf = tmp;
+        &owned_buf
+    };
     if data.len() < min_len {
         return None;
     }
@@ -145,6 +255,8 @@ where
     let on_close = Rc::new(on_close);
     let next_id = Rc::new(Cell::new(1u32));
 
+    let on_notify_gtk = Rc::clone(&on_notify);
+    let on_close_gtk = Rc::clone(&on_close);
     let _owner = gio::bus_own_name(
         gio::BusType::Session,
         "org.freedesktop.Notifications",
@@ -261,8 +373,13 @@ where
                                     }
                                 }
 
-                                let resolved_icon = if !app_icon.trim().is_empty() {
-                                    Some(app_icon.trim().to_string())
+                                let app_icon_trimmed = app_icon.trim();
+                                let app_icon_is_path = app_icon_trimmed.starts_with('/')
+                                    || app_icon_trimmed.starts_with("file://");
+                                let resolved_icon = if !app_icon_trimmed.is_empty()
+                                    && !app_icon_is_path
+                                {
+                                    Some(app_icon_trimmed.to_string())
                                 } else {
                                     hint_icon.or_else(|| hint_desktop.clone())
                                 };
@@ -275,8 +392,17 @@ where
                                     cur
                                 };
 
-                                let mut resolved_avatar = hint_image
-                                    .map(|p| p.strip_prefix("file://").unwrap_or(&p).to_string());
+                                let mut resolved_avatar = hint_image.map(|p| strip_file_uri(&p));
+                                if resolved_avatar
+                                    .as_deref()
+                                    .is_none_or(|p| !Path::new(p).is_file())
+                                    && app_icon_is_path
+                                {
+                                    let candidate = strip_file_uri(app_icon_trimmed);
+                                    if Path::new(&candidate).is_file() {
+                                        resolved_avatar = Some(candidate);
+                                    }
+                                }
                                 if resolved_avatar
                                     .as_deref()
                                     .is_none_or(|p| !Path::new(p).is_file())
@@ -285,16 +411,15 @@ where
                                     resolved_avatar = save_image_data_hint(img_v, id);
                                 }
 
-                                if !is_suppressed_network_notif(&app_name, &summary, &body)
+                                let resolved_app =
+                                    friendly_app_name(&app_name, hint_desktop.as_deref());
+                                if !notifications_muted_by_dnd()
+                                    && !is_suppressed_network_notif(&resolved_app, &summary, &body)
                                     && (!summary.trim().is_empty() || !body.trim().is_empty())
                                 {
                                     on_notify_cb(NotifItem {
                                         id: format!("dbus:{id}"),
-                                        app: if app_name.trim().is_empty() {
-                                            "OneOS".to_string()
-                                        } else {
-                                            app_name
-                                        },
+                                        app: resolved_app,
                                         title: summary,
                                         body,
                                         icon: resolved_icon,
@@ -330,6 +455,134 @@ where
         },
     );
     std::mem::forget(_owner);
+
+    // Also own org.gtk.Notifications so GTK4/GNOME apps (Calendar, Clocks, Nautilus, Store)
+    // using GApplication::send_notification route straight into the OneOS desktop frame.
+    let _gtk_owner = gio::bus_own_name(
+        gio::BusType::Session,
+        "org.gtk.Notifications",
+        gio::BusNameOwnerFlags::REPLACE | gio::BusNameOwnerFlags::ALLOW_REPLACEMENT,
+        move |conn, _| {
+            let Ok(node_info) = gio::DBusNodeInfo::for_xml(GTK_NOTIF_XML) else {
+                return;
+            };
+            let Some(iface_info) = node_info.lookup_interface("org.gtk.Notifications") else {
+                return;
+            };
+            let on_notify_cb = Rc::clone(&on_notify_gtk);
+            let on_close_cb = Rc::clone(&on_close_gtk);
+            let reg = conn.register_object("/org/gtk/Notifications", &iface_info);
+            if let Ok(builder) = reg
+                .method_call(
+                    move |_conn, _sender, _obj_path, _iface, method, params, invocation| {
+                        match method {
+                            "AddNotification" => {
+                                let app_id = params
+                                    .child_value(0)
+                                    .get::<String>()
+                                    .unwrap_or_default();
+                                let nid = params
+                                    .child_value(1)
+                                    .get::<String>()
+                                    .unwrap_or_default();
+                                let dict = params.child_value(2);
+
+                                let mut title = String::new();
+                                let mut body = String::new();
+                                let mut icon: Option<String> = None;
+                                let mut avatar: Option<String> = None;
+                                for idx in 0..dict.n_children() {
+                                    let entry = dict.child_value(idx);
+                                    if entry.n_children() >= 2
+                                        && let Some(k) = entry.child_value(0).get::<String>()
+                                    {
+                                        let v_wrap = entry.child_value(1);
+                                        let inner = v_wrap.as_variant().unwrap_or(v_wrap);
+                                        match k.as_str() {
+                                            "title" => {
+                                                if let Some(s) = inner.get::<String>() {
+                                                    title = s;
+                                                }
+                                            }
+                                            "body" => {
+                                                if let Some(s) = inner.get::<String>() {
+                                                    body = s;
+                                                }
+                                            }
+                                            "icon" => {
+                                                let (ic, av) = extract_gtk_icon_field(&inner);
+                                                if ic.is_some() {
+                                                    icon = ic;
+                                                }
+                                                if av.is_some() {
+                                                    avatar = av;
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                let resolved_app = friendly_app_name("", Some(&app_id));
+                                let resolved_icon = icon.or_else(|| {
+                                    if !app_id.trim().is_empty() {
+                                        Some(app_id.trim().to_string())
+                                    } else {
+                                        None
+                                    }
+                                });
+                                if !notifications_muted_by_dnd()
+                                    && !is_suppressed_network_notif(&resolved_app, &title, &body)
+                                    && (!title.trim().is_empty() || !body.trim().is_empty())
+                                {
+                                    on_notify_cb(NotifItem {
+                                        id: format!("gtk:{app_id}:{nid}"),
+                                        app: resolved_app,
+                                        title,
+                                        body,
+                                        icon: resolved_icon,
+                                        avatar_path: avatar,
+                                        desktop_entry: if app_id.trim().is_empty() {
+                                            None
+                                        } else {
+                                            Some(app_id)
+                                        },
+                                        default_action: None,
+                                        actions: Vec::new(),
+                                        dbus_id: None,
+                                    });
+                                }
+                                invocation.return_value(None);
+                            }
+                            "RemoveNotification" => {
+                                let app_id = params
+                                    .child_value(0)
+                                    .get::<String>()
+                                    .unwrap_or_default();
+                                let nid = params
+                                    .child_value(1)
+                                    .get::<String>()
+                                    .unwrap_or_default();
+                                on_close_cb(format!("gtk:{app_id}:{nid}"));
+                                invocation.return_value(None);
+                            }
+                            _ => {
+                                invocation.return_error(
+                                    gio::IOErrorEnum::NotSupported,
+                                    &format!("Unknown method {method}"),
+                                );
+                            }
+                        }
+                    },
+                )
+                .build()
+            {
+                std::mem::forget(builder);
+            }
+        },
+        |_conn, _| {},
+        |_conn, _| {},
+    );
+    std::mem::forget(_gtk_owner);
 }
 
 fn is_suppressed_network_notif(app_name: &str, summary: &str, body: &str) -> bool {

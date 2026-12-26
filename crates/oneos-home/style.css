@@ -568,7 +568,7 @@ button.oneos-hero-corner-btn:hover {
 }
 
 .oneos-weather-temp {
-    font-size: 20px;
+    font-size: 17px;
     font-weight: 500;
     color: rgba(248, 250, 252, 0.96);
     font-feature-settings: "tnum";
@@ -576,7 +576,7 @@ button.oneos-hero-corner-btn:hover {
 }
 
 .oneos-weather-city {
-    font-size: 18px;
+    font-size: 15.5px;
     font-weight: 600;
     color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);

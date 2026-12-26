@@ -927,3 +927,110 @@ pub fn build_notifications_panel() -> GtkBox {
     page.append(&make_card(rows));
     page
 }
+
+fn query_goa_accounts() -> Vec<(String, String)> {
+    let Some(raw) = run_cmd(
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.OnlineAccounts",
+            "--object-path",
+            "/org/gnome/OnlineAccounts",
+            "--method",
+            "org.freedesktop.DBus.ObjectManager.GetManagedObjects",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let mut accounts = Vec::new();
+    for chunk in raw.split("'org.gnome.OnlineAccounts.Account':") {
+        let provider = chunk
+            .split("'ProviderName': <'")
+            .nth(1)
+            .and_then(|s| s.split('\'').next())
+            .map(|s| s.to_string());
+        let identity = chunk
+            .split("'PresentationIdentity': <'")
+            .nth(1)
+            .and_then(|s| s.split('\'').next())
+            .map(|s| s.to_string());
+        if let (Some(p), Some(id)) = (provider, identity)
+            && !id.is_empty()
+        {
+            accounts.push((p, id));
+        }
+    }
+    accounts
+}
+
+fn populate_goa_card(card: &GtkBox) {
+    while let Some(child) = card.first_child() {
+        card.remove(&child);
+    }
+    let accounts = query_goa_accounts();
+    if accounts.is_empty() {
+        let pill = Label::new(Some(tr("Disconnected")));
+        pill.add_css_class("eon-pill-muted");
+        card.append(&make_row_with_widget(
+            "No online accounts connected",
+            Some("Connect Google, Nextcloud, IMAP/CalDAV for Calendar, Mail, and Files"),
+            &pill,
+        ));
+        return;
+    }
+    for (idx, (provider, identity)) in accounts.into_iter().enumerate() {
+        if idx > 0 {
+            let sep = GtkBox::new(Orientation::Horizontal, 0);
+            sep.add_css_class("eon-row-sep");
+            card.append(&sep);
+        }
+        let pill = Label::new(Some(&provider));
+        pill.add_css_class("eon-pill-muted");
+        let row = make_row_with_widget(&identity, Some("Synced with Calendar, Mail & Files"), &pill);
+        card.append(&row);
+    }
+}
+
+pub fn build_online_accounts_panel() -> GtkBox {
+    let page = make_page_container();
+    page.append(&make_group_title("Connected Accounts"));
+
+    let accounts_card = GtkBox::new(Orientation::Vertical, 0);
+    accounts_card.add_css_class("eon-card");
+    populate_goa_card(&accounts_card);
+    page.append(&accounts_card);
+
+    page.append(&make_group_title("Account Sync"));
+    let btns = GtkBox::new(Orientation::Horizontal, 10);
+
+    let refresh_btn = Button::with_label(tr("Refresh"));
+    refresh_btn.add_css_class("eon-btn");
+    let card_r = accounts_card.clone();
+    refresh_btn.connect_clicked(move |_| populate_goa_card(&card_r));
+
+    let manage_btn = Button::with_label(tr("Manage Accounts…"));
+    manage_btn.add_css_class("eon-btn-primary");
+    manage_btn.connect_clicked(|_| {
+        super::spawn_detached(
+            "env",
+            &[
+                "XDG_CURRENT_DESKTOP=GNOME",
+                "gnome-control-center",
+                "online-accounts",
+            ],
+        );
+    });
+
+    btns.append(&refresh_btn);
+    btns.append(&manage_btn);
+
+    page.append(&make_card(vec![make_row_with_widget(
+        "Google & Cloud Sync",
+        Some("Connect Google, Nextcloud, IMAP/CalDAV for Calendar, Mail, and Files"),
+        &btns,
+    )]));
+
+    page
+}

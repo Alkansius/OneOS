@@ -17,6 +17,7 @@ mod resources;
 mod right_frame;
 mod ring;
 mod weather;
+mod weather_icons;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -2271,24 +2272,24 @@ fn build_ui(app: &adw::Application) {
             }
         });
 
-        // Initial telemetry sync + 2s live update for top strip & vertical Volume/Brightness pills
+        // Initial telemetry sync + 4s live update for top strip & vertical Volume/Brightness pills
         let initial_snap = TelemetrySnapshot::collect();
         strip.apply(&initial_snap);
         grid.quick_pills.apply_telemetry(&initial_snap);
         let strip_poll = strip.clone();
         let pills_poll = grid.quick_pills.clone();
-        glib::timeout_add_local(Duration::from_secs(2), move || {
+        glib::timeout_add_local(Duration::from_secs(4), move || {
             let snap = TelemetrySnapshot::collect();
             strip_poll.apply(&snap);
             pills_poll.apply_telemetry(&snap);
             glib::ControlFlow::Continue
         });
 
-        // 60ms poll of Wayland foreign-toplevel snapshots + split-screen state file
+        // 120ms poll of Wayland foreign-toplevel snapshots + split-screen state file
         let grid_wl = grid.clone();
         let mut last_snap: Option<WaylandSnapshot> = None;
         let mut last_tiled_raw = String::new();
-        glib::timeout_add_local(Duration::from_millis(60), move || {
+        glib::timeout_add_local(Duration::from_millis(120), move || {
             let mut dirty = false;
             if let Some(ref rx) = snap_rx_opt {
                 while let Ok(snap) = rx.try_recv() {

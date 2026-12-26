@@ -66,6 +66,12 @@ const CATEGORIES: &[CategorySpec] = &[
                 icon: "preferences-system-notifications",
                 keywords: "notifications do not disturb banners alerts сповіщення банери",
             },
+            PanelSpec {
+                id: "accounts",
+                title: "Online Accounts",
+                icon: "preferences-online-accounts",
+                keywords: "accounts online google gmail calendar drive contacts oauth mail акаунт онлайн облікові записи гугл пошта календар",
+            },
         ],
     },
     CategorySpec {
@@ -157,6 +163,7 @@ fn build_panel_widget(panel_id: &str) -> GtkBox {
         "applications" => panels::personal::build_applications_panel(),
         "language" => panels::personal::build_language_panel(),
         "notifications" => panels::personal::build_notifications_panel(),
+        "accounts" => panels::personal::build_online_accounts_panel(),
         "displays" => panels::hardware::build_displays_panel(),
         "sound" => panels::hardware::build_sound_panel(),
         "keyboard" => panels::hardware::build_keyboard_panel(),
@@ -181,6 +188,7 @@ fn find_panel_spec(id: &str) -> Option<PanelSpec> {
         "display" | "monitor" | "monitors" | "scale" => "displays",
         "audio" => "sound",
         "touchpad" => "mouse",
+        "online-accounts" | "google" | "gmail" => "accounts",
         "about" => "system",
         other => other,
     };

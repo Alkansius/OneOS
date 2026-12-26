@@ -71,6 +71,11 @@ RUN apk update && apk add --no-cache \
     gst-libav \
     nautilus \
     file-roller \
+    glycin-thumbnailer \
+    glycin-heif \
+    glycin-jxl \
+    ffmpegthumbnailer \
+    bubblewrap \
     gvfs \
     gvfs-fuse \
     gvfs-mtp \

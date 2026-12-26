@@ -20,6 +20,8 @@ if command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.interface cursor-theme 'breeze_cursors' 2>/dev/null || true
     gsettings set org.gnome.desktop.interface font-name 'Inter 10' 2>/dev/null || true
     gsettings set org.gnome.desktop.wm.preferences button-layout ':' 2>/dev/null || true
+    gsettings set org.gnome.nautilus.preferences show-image-thumbnails 'always' 2>/dev/null || true
+    gsettings set org.gnome.nautilus.preferences thumbnail-limit 100 2>/dev/null || true
 fi
 
 launch_mod() {

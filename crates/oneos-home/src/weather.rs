@@ -15,6 +15,14 @@ use std::time::Duration;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct HourlyPoint {
+    pub label: String,
+    pub temp_c: f64,
+    pub icon_name: &'static str,
+    pub wind_deg: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct WeatherState {
     pub city: String,
     pub temp_c: i32,
@@ -23,7 +31,7 @@ pub struct WeatherState {
     pub wind_kmh: i32,
     pub condition: String,
     pub icon_name: &'static str,
-    pub hourly: Vec<(String, f64)>,
+    pub hourly: Vec<HourlyPoint>,
     pub ready: bool,
 }
 
@@ -207,7 +215,7 @@ fn wmo_icon_and_label(code: u64, is_day: bool, uk: bool) -> (&'static str, Strin
     (icon, if uk { ua } else { en }.to_string())
 }
 
-fn parse_hourly_points(root: &Value, cur_time: &str) -> Vec<(String, f64)> {
+fn parse_hourly_points(root: &Value, cur_time: &str, fallback_icon: &'static str) -> Vec<HourlyPoint> {
     let Some(hourly) = root.get("hourly") else {
         return Vec::new();
     };
@@ -217,6 +225,10 @@ fn parse_hourly_points(root: &Value, cur_time: &str) -> Vec<(String, f64)> {
     let Some(temps) = hourly.get("temperature_2m").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let codes = hourly.get("weather_code").and_then(Value::as_array);
+    let winds = hourly.get("wind_direction_10m").and_then(Value::as_array);
+    let days = hourly.get("is_day").and_then(Value::as_array);
+
     let cur_hour_prefix = cur_time.get(..13).unwrap_or(cur_time);
     let start_idx = times
         .iter()
@@ -230,14 +242,33 @@ fn parse_hourly_points(root: &Value, cur_time: &str) -> Vec<(String, f64)> {
         let (Some(t_val), Some(temp_val)) = (times.get(idx), temps.get(idx)) else {
             break;
         };
-        let (Some(t_str), Some(temp)) = (t_val.as_str(), temp_val.as_f64()) else {
+        let (Some(t_str), Some(temp_c)) = (t_val.as_str(), temp_val.as_f64()) else {
             continue;
         };
-        let hhmm = t_str
+        let label = t_str
             .split_once('T')
             .map(|(_, hm)| hm.get(..5).unwrap_or(hm).to_string())
             .unwrap_or_else(|| t_str.to_string());
-        out.push((hhmm, temp));
+        let icon_name = if let Some(code) = codes.and_then(|a| a.get(idx)).and_then(Value::as_u64) {
+            let is_day = days
+                .and_then(|a| a.get(idx))
+                .and_then(Value::as_i64)
+                .unwrap_or(1)
+                != 0;
+            wmo_icon_and_label(code, is_day, false).0
+        } else {
+            fallback_icon
+        };
+        let wind_deg = winds
+            .and_then(|a| a.get(idx))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        out.push(HourlyPoint {
+            label,
+            temp_c,
+            icon_name,
+            wind_deg,
+        });
         if out.len() >= 6 {
             break;
         }
@@ -247,7 +278,7 @@ fn parse_hourly_points(root: &Value, cur_time: &str) -> Vec<(String, f64)> {
 
 fn fetch_weather(loc: &Location) -> Option<WeatherState> {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m&forecast_days=2&timezone=auto",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,wind_direction_10m,is_day&forecast_days=2&timezone=auto",
         loc.lat, loc.lon
     );
     let body = curl_get(&url, 8)?;
@@ -274,9 +305,8 @@ fn fetch_weather(loc: &Location) -> Option<WeatherState> {
         .round() as i32;
     let is_day = cur.get("is_day").and_then(Value::as_i64).unwrap_or(1) != 0;
     let code = cur.get("weather_code").and_then(Value::as_u64).unwrap_or(3);
-    let hourly = parse_hourly_points(&v, cur_time);
-
     let (icon_name, condition) = wmo_icon_and_label(code, is_day, is_ukrainian_locale());
+    let hourly = parse_hourly_points(&v, cur_time, icon_name);
 
     Some(WeatherState {
         city: loc.city.clone(),

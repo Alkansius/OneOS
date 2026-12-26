@@ -138,6 +138,18 @@ fn tr_uk(s: &str) -> &str {
         "Lock Screen Notifications" => "Сповіщення на екрані блокування",
         "Allow notification indicators while locked" => "Показувати індикатори сповіщень на заблокованому екрані",
 
+        // Online Accounts
+        "Online Accounts" => "Облікові записи онлайн",
+        "Connected Accounts" => "Підключені облікові записи",
+        "Disconnected" => "Не підключено",
+        "No online accounts connected" => "Немає підключених акаунтів",
+        "Synced with Calendar, Mail & Files" => "Синхронізовано з календарем, поштою та файлами",
+        "Account Sync" => "Синхронізація акаунтів",
+        "Google & Cloud Sync" => "Синхронізація Google і хмари",
+        "Connect Google, Nextcloud, IMAP/CalDAV for Calendar, Mail, and Files" => "Підключіть Google, Nextcloud або IMAP/CalDAV для пошти, календаря та файлів",
+        "Manage Accounts…" => "Керувати акаунтами…",
+        "Refresh" => "Оновити",
+
         // Displays
         "Connected Monitors" => "Підключені монітори",
         "No Wayland outputs reported by wlr-randr" => "wlr-randr не виявив активних Wayland-моніторів",
