@@ -573,7 +573,6 @@ impl RightFrameBox {
                 return;
             }
             *self.rendered_key.borrow_mut() = "idle".to_string();
-            self.card_overlay.remove_css_class("is-weather-mode");
             let empty_page = Self::make_page_box();
             self.push_page(&empty_page, StackTransitionType::Crossfade);
             self.dismiss_btn.set_visible(false);
@@ -589,12 +588,6 @@ impl RightFrameBox {
             return;
         }
         *self.rendered_key.borrow_mut() = key;
-
-        if matches!(active, HeroItem::Weather(_)) {
-            self.card_overlay.add_css_class("is-weather-mode");
-        } else {
-            self.card_overlay.remove_css_class("is-weather-mode");
-        }
 
         // Update dismiss button and vertical pagination dots rail
         let show_dismiss = matches!(active, HeroItem::Notif(_));
@@ -906,22 +899,15 @@ impl RightFrameBox {
             inner.append(&detail);
         }
 
-        let chart_card = gtk4::Box::new(Orientation::Vertical, 4);
-        chart_card.add_css_class("oneos-weather-chart-card");
-        chart_card.set_hexpand(true);
-        chart_card.set_vexpand(true);
-        chart_card.set_valign(Align::Fill);
-        chart_card.set_halign(Align::Fill);
         if state.ready {
-            chart_card.set_tooltip_text(Some(&format!(
+            inner.set_tooltip_text(Some(&format!(
                 "{} · Feels {} · {} km/h · {}%",
                 state.condition, feels_str, state.wind_kmh, state.humidity
             )));
         }
-        chart_card.append(&inner);
 
         host.append(&img);
-        host.append(&chart_card);
+        host.append(&inner);
     }
 
     /// State 3: Standard App / System Notification (96×96 dark icon well, centered title & body)
