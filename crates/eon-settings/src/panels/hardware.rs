@@ -525,6 +525,43 @@ fn read_source_volume() -> (u8, bool) {
     (60, false)
 }
 
+fn list_pactl_devices(kind: &str) -> Vec<(String, String)> {
+    let Some(raw) = run_cmd("pactl", &["list", kind]) else {
+        return Vec::new();
+    };
+    let mut devices: Vec<(String, String)> = Vec::new();
+    let mut cur_name: Option<String> = None;
+    let mut cur_desc: Option<String> = None;
+
+    let flush = |out: &mut Vec<(String, String)>,
+                 name: &mut Option<String>,
+                 desc: &mut Option<String>| {
+        if let Some(n) = name.take() {
+            let is_monitor = kind == "sources" && n.ends_with(".monitor");
+            let d = desc.take().filter(|s| !s.is_empty()).unwrap_or_else(|| n.clone());
+            if !is_monitor && !n.is_empty() {
+                out.push((n, d));
+            }
+        } else {
+            desc.take();
+        }
+    };
+
+    for line in raw.lines() {
+        let t = line.trim();
+        if let Some(n) = t.strip_prefix("Name:") {
+            flush(&mut devices, &mut cur_name, &mut cur_desc);
+            cur_name = Some(n.trim().to_string());
+        } else if let Some(d) = t.strip_prefix("Description:")
+            && cur_name.is_some()
+        {
+            cur_desc = Some(d.trim().to_string());
+        }
+    }
+    flush(&mut devices, &mut cur_name, &mut cur_desc);
+    devices
+}
+
 pub fn build_sound_panel() -> GtkBox {
     let page = make_page_container();
 
@@ -560,29 +597,26 @@ pub fn build_sound_panel() -> GtkBox {
         }),
     ];
 
-    // Live output device picker via pactl
-    if let Some(sinks_raw) = run_cmd("pactl", &["list", "short", "sinks"]) {
-        let sinks: Vec<String> = sinks_raw
-            .lines()
-            .filter_map(|l| l.split('\t').nth(1).map(|s| s.trim().to_string()))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !sinks.is_empty() {
-            let default_sink = run_cmd("pactl", &["get-default-sink"])
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            let sel = sinks.iter().position(|s| s == &default_sink).unwrap_or(0) as u32;
-            let refs: Vec<&str> = sinks.iter().map(|s| s.as_str()).collect();
-            let dd = DropDown::new(Some(StringList::new(&refs)), gtk4::Expression::NONE);
-            dd.set_selected(sel);
-            let sinks_c = sinks.clone();
-            dd.connect_selected_notify(move |d| {
-                if let Some(name) = sinks_c.get(d.selected() as usize) {
-                    let _ = run_cmd("pactl", &["set-default-sink", name]);
-                }
-            });
-            out_rows.push(make_row_with_widget("Output Device", None, &dd));
-        }
+    // Live output device picker via pactl (friendly descriptions)
+    let sinks = list_pactl_devices("sinks");
+    if !sinks.is_empty() {
+        let default_sink = run_cmd("pactl", &["get-default-sink"])
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let sel = sinks
+            .iter()
+            .position(|(name, _)| name == &default_sink)
+            .unwrap_or(0) as u32;
+        let refs: Vec<&str> = sinks.iter().map(|(_, desc)| desc.as_str()).collect();
+        let dd = DropDown::new(Some(StringList::new(&refs)), gtk4::Expression::NONE);
+        dd.set_selected(sel);
+        let sink_names: Vec<String> = sinks.iter().map(|(name, _)| name.clone()).collect();
+        dd.connect_selected_notify(move |d| {
+            if let Some(name) = sink_names.get(d.selected() as usize) {
+                let _ = run_cmd("pactl", &["set-default-sink", name]);
+            }
+        });
+        out_rows.push(make_row_with_widget("Output Device", None, &dd));
     }
 
     page.append(&make_card(out_rows));
@@ -611,7 +645,7 @@ pub fn build_sound_panel() -> GtkBox {
             .or_else(|| run_cmd("pactl", &["set-source-volume", "@DEFAULT_SOURCE@", &format!("{v}%")]));
     });
 
-    let in_rows = vec![
+    let mut in_rows = vec![
         make_row_with_widget("Input Volume", Some("Microphone gain level"), &in_box),
         make_switch_row("Mute Microphone", None, in_muted, |muted| {
             let _ = run_cmd(
@@ -634,6 +668,29 @@ pub fn build_sound_panel() -> GtkBox {
             });
         }),
     ];
+
+    // Live input device picker via pactl (so Bluetooth headset mics can be selected directly)
+    let sources = list_pactl_devices("sources");
+    if !sources.is_empty() {
+        let default_source = run_cmd("pactl", &["get-default-source"])
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let sel = sources
+            .iter()
+            .position(|(name, _)| name == &default_source)
+            .unwrap_or(0) as u32;
+        let refs: Vec<&str> = sources.iter().map(|(_, desc)| desc.as_str()).collect();
+        let dd = DropDown::new(Some(StringList::new(&refs)), gtk4::Expression::NONE);
+        dd.set_selected(sel);
+        let source_names: Vec<String> = sources.iter().map(|(name, _)| name.clone()).collect();
+        dd.connect_selected_notify(move |d| {
+            if let Some(name) = source_names.get(d.selected() as usize) {
+                let _ = run_cmd("pactl", &["set-default-source", name]);
+            }
+        });
+        in_rows.push(make_row_with_widget("Input Device", None, &dd));
+    }
+
     page.append(&make_card(in_rows));
 
     page

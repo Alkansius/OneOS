@@ -67,3 +67,25 @@ Test in QEMU:
 ```bash
 qemu-system-x86_64 -enable-kvm -m 4096 -smp 4 -vga virtio -display gtk,gl=on -cdrom out/OneOS.iso -boot d
 ```
+
+## Signing & Verifying the ISO
+
+Sign `out/OneOS.iso` as your regular user (not `sudo`) using the GPG release key:
+
+```bash
+./scripts/sign-iso.sh
+```
+
+If an older `out/` directory is owned by `root`, run `sudo chown -R "$USER:$USER" out` first.
+
+- **Key ID:** `44112BC76C978871`
+- **Fingerprint:** `414C1CED1AFD8F22A46A5F4844112BC76C978871`
+- **UID:** `EON OS Release <alkansius@gmail.com>`
+
+Verify a downloaded release:
+
+```bash
+gpg --import oneos-release.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+```

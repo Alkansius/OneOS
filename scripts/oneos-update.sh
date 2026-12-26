@@ -399,6 +399,26 @@ sync_oneos_files_from_repo() {
     if [ -f "${src}/config/wireplumber/wireplumber.conf.d/51-eon-bluetooth-hfp.conf" ]; then
         install -m 0644 "${src}/config/wireplumber/wireplumber.conf.d/51-eon-bluetooth-hfp.conf" /etc/wireplumber/wireplumber.conf.d/51-eon-bluetooth-hfp.conf
     fi
+    if [ -d "${src}/config/bluetooth" ]; then
+        mkdir -p /etc/bluetooth
+        bt_cfg_changed=0
+        for bcfg in main.conf input.conf; do
+            [ -f "${src}/config/bluetooth/${bcfg}" ] || continue
+            if [ ! -f "/etc/bluetooth/${bcfg}" ] || ! cmp -s "${src}/config/bluetooth/${bcfg}" "/etc/bluetooth/${bcfg}"; then
+                install -m 0644 "${src}/config/bluetooth/${bcfg}" "/etc/bluetooth/${bcfg}"
+                bt_cfg_changed=1
+            fi
+        done
+        if [ "$bt_cfg_changed" -eq 1 ] && [ -x /etc/init.d/bluetooth ] && command -v rc-service >/dev/null 2>&1; then
+            rc-service bluetooth status >/dev/null 2>&1 && rc-service bluetooth restart >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ -f /etc/modules ]; then
+        for bt_mod in uhid hidp rfcomm bnep; do
+            grep -qx "$bt_mod" /etc/modules 2>/dev/null || printf '%s\n' "$bt_mod" >> /etc/modules
+            command -v modprobe >/dev/null 2>&1 && modprobe -q "$bt_mod" 2>/dev/null || true
+        done
+    fi
 
     # Time/timezone D-Bus service
     if [ -f "${src}/services/eon-timedated/eon-timedated" ]; then
@@ -454,14 +474,14 @@ sync_oneos_files_from_repo() {
         fi
     done
 
-    # Ensure Nautilus thumbnailers, Online Accounts stack & htop exist on existing installs.
+    # Ensure Nautilus thumbnailers, Online Accounts, Bluetooth tools & htop exist on existing installs.
     if [ -x "$APK_BIN" ]; then
         missing_pkgs=""
-        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server htop; do
+        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server htop bluez-btmon bluez-hid2hci pipewire-spa-bluez pulseaudio-utils; do
             "$APK_BIN" info -e "$pkg" >/dev/null 2>&1 || missing_pkgs="${missing_pkgs} ${pkg}"
         done
         if [ -n "$missing_pkgs" ]; then
-            log "Installing missing thumbnailer / Online Accounts / htop packages:${missing_pkgs}"
+            log "Installing missing thumbnailer / Online Accounts / Bluetooth / htop packages:${missing_pkgs}"
             # shellcheck disable=SC2086
             "$APK_BIN" add --no-cache $missing_pkgs >/dev/null 2>&1 || true
         fi

@@ -180,6 +180,7 @@ chroot_exec apk add --no-cache \
     bluez-firmware \
     bluez-obexd \
     bluez-hid2hci \
+    bluez-btmon \
     upower \
     upower-udev \
     power-profiles-daemon \
@@ -399,6 +400,10 @@ hid-multitouch
 elan_i2c
 synaptics_i2c
 psmouse
+uhid
+hidp
+rfcomm
+bnep
 EOF
 chmod 0644 "${ROOTFS}/etc/modules"
 
@@ -888,18 +893,9 @@ rc_need="dbus"
 rc_after="udev-settle hwdrivers modules eon-hw-ready"
 EOF
 chmod 0644 "${ROOTFS}/etc/conf.d/bluetooth"
-if [ -d "${ROOTFS}/etc/bluetooth" ]; then
-    cat > "${ROOTFS}/etc/bluetooth/main.conf" <<'EOF'
-[General]
-FastConnectable = true
-JustWorksRepairing = always
-ControllerMode = dual
-
-[Policy]
-AutoEnable = true
-EOF
-    chmod 0644 "${ROOTFS}/etc/bluetooth/main.conf"
-fi
+mkdir -p "${ROOTFS}/etc/bluetooth"
+install -m 0644 "${PROJECT_DIR}/config/bluetooth/main.conf" "${ROOTFS}/etc/bluetooth/main.conf"
+install -m 0644 "${PROJECT_DIR}/config/bluetooth/input.conf" "${ROOTFS}/etc/bluetooth/input.conf"
 add_rc_service plymouth-quit default
 if [ -x "${ROOTFS}/etc/init.d/chronyd" ]; then
     add_rc_service chronyd default

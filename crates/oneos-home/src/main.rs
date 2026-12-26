@@ -96,6 +96,7 @@ struct TopStrip {
     layout_label: Label,
     net_icon: Image,
     bt_icon: Image,
+    bt_btn: Button,
     drives_btn: Button,
     vol_icon: Image,
     vol_btn: Button,
@@ -959,6 +960,13 @@ fn build_top_strip() -> TopStrip {
 
     let net_icon = make_icon("network-wireless-offline-symbolic");
     let bt_icon = make_icon("bluetooth-disabled-symbolic");
+    let bt_btn = Button::builder()
+        .child(&bt_icon)
+        .tooltip_text("Bluetooth")
+        .has_frame(false)
+        .valign(Align::Center)
+        .build();
+    bt_btn.add_css_class("oneos-status-btn");
     let drives_icon = make_icon("drive-removable-media-usb-symbolic");
     let drives_btn = Button::builder()
         .child(&drives_icon)
@@ -998,7 +1006,7 @@ fn build_top_strip() -> TopStrip {
     right.set_hexpand(true);
     right.append(&layout_label);
     right.append(&net_icon);
-    right.append(&bt_icon);
+    right.append(&bt_btn);
     right.append(&drives_btn);
     right.append(&vol_btn);
     right.append(&bat_icon);
@@ -1017,6 +1025,7 @@ fn build_top_strip() -> TopStrip {
         layout_label,
         net_icon,
         bt_icon,
+        bt_btn,
         drives_btn,
         vol_icon,
         vol_btn,
@@ -1056,6 +1065,7 @@ impl TopStrip {
             "Bluetooth: off"
         };
         self.bt_icon.set_tooltip_text(Some(bt_tip));
+        self.bt_btn.set_tooltip_text(Some(bt_tip));
         if snap.bt_enabled || snap.bt_connected {
             self.bt_icon.remove_css_class("is-muted");
         } else {
@@ -1297,6 +1307,14 @@ impl HomeGrid {
         let pills_t = grid.quick_pills.clone();
         let drives_t1 = grid.drives_menu.clone();
         let power_t1 = grid.power_menu.clone();
+        top_strip.bt_btn.connect_clicked(move |_| {
+            let _ = Command::new("eon-settings")
+                .arg("bluetooth")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        });
         let vol_btn_for_click = top_strip.vol_btn.clone();
         top_strip.vol_btn.connect_clicked(move |_| {
             drives_t1.set_revealed(false);

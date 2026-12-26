@@ -273,4 +273,8 @@ fi
     sha256sum "$(basename "$ISO_OUT")" > "${ISO_OUT}.sha256"
 )
 
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    chown -R "${SUDO_USER}:${SUDO_USER}" "$OUT_DIR" 2>/dev/null || true
+fi
+
 log "Stage 03 complete: ${ISO_OUT}"
