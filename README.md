@@ -1,11 +1,11 @@
 # OneOS
 
-Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EONos** and **EON-DE**, built for **Ubuntu Frame-like visual purity** with an **iPhone-style desktop home screen** and **zero panels, zero docks, zero status bars, and zero floating windows**.
+Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EONos** and **EON-DE**, built for **Ubuntu Frame-like visual purity** with an **iPhone-style desktop home screen**, **zero panels, zero docks, zero status bars**, and **floating + split-screen + fullscreen windows**.
 
 ## Architecture
 
 - **Base OS:** Alpine Linux 3.25 `minirootfs` (`musl`), OpenRC, `elogind`, PipeWire + WirePlumber, NetworkManager, ZRAM (`zstd`), Limine + Plymouth, Mesa/Vulkan/VA-API tuning inherited from `EONos`.
-- **Compositor (`build/bin/eon-frame`):** Patched `labwc 0.20.3` with the `EON-Dark` Obsidian+Cyan theme and animations. Every normal window opens **edge-to-edge Fullscreen** and can only switch between **Fullscreen**, **2-way Split Screen**, and **4-way Split Screen** (`fixedPosition="yes"`, dragging/floating disabled).
+- **Compositor (`build/bin/eon-frame`):** Patched `labwc 0.20.3` with the `EON-Dark` Obsidian+Cyan theme, shadows, edge snapping, and smooth animations. Supports **floating windows** (move/resize, `Alt+Left`/`Alt+Right`), **Fullscreen**, **2-way Split Screen**, and **4-way Split Screen**.
 - **Home Shell (`crates/oneos-home`):** Single lightweight Rust/GTK4/`gtk4-layer-shell` daemon on `Layer::Background`:
   - Fullscreen wallpaper + live `GSettings` → `labwc` sync bridge (`libinput`, XKB, cursor, accent color, Ambience blur).
   - Centered iPhone SpringBoard-style app grid populated live from native Alpine `.desktop` entries and browser web apps (`~/.local/share/applications` via `gio::AppInfoMonitor` & `gio::FileMonitor`).
@@ -29,7 +29,7 @@ Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EON
 | Shortcut | Action |
 | :--- | :--- |
 | `Super` | Toggle Home Screen (`ToggleShowDesktop`) |
-| `Super + F` / `Super + Up` | Fullscreen (1 window) |
+| `Super + F` / `Super + Up` | Toggle Maximize / Floating |
 | `Super + Left` / `Super + Right` | 2-way Split Screen (Left / Right) |
 | `Super + 1` / `2` / `3` / `4` | 4-way Split Screen (TL / TR / BL / BR) |
 | `Alt + Tab` / `Alt + Shift + Tab` | Switch windows (thumbnail OSD) |

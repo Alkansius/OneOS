@@ -587,6 +587,12 @@ reload_oneos_sessions() {
             fi
         done
         [ -n "$wsock" ] || continue
+        for comp in eon-frame labwc; do
+            if pgrep -u "$uname" -x "$comp" >/dev/null 2>&1; then
+                # Reload updated labwc rc.xml / theme live without closing windows.
+                pkill -HUP -u "$uname" -x "$comp" >/dev/null 2>&1 || true
+            fi
+        done
         for svc in oneos-home eon-connect; do
             if pgrep -u "$uname" -x "$svc" >/dev/null 2>&1; then
                 # Terminate cleanly; config/labwc/autostart respawns updated instance automatically.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage 02: OneOS Edition Layer
-#   - EON Frame (patched labwc 0.20.3) — Fullscreen + 2-way/4-way split screen ONLY, zero floating windows
+#   - EON Frame (patched labwc 0.20.3) — Floating windows + Fullscreen + 2-way/4-way split screen
 #   - oneos-home (Rust/GTK4/gtk4-layer-shell) — iPhone-style desktop app grid, Spotlight search & wallpaper
 #   - ZERO panels, ZERO docks, ZERO status bars (Ubuntu Frame visual purity)
 #   - Stock apps (pure native Alpine): Firefox, Nautilus (Files), Ptyxis (Terminal), Text Editor, Calendar, Clocks, EON Music, Showtime, Loupe, Papers, EON Settings, EON Phone

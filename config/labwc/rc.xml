@@ -2,7 +2,7 @@
 <labwc_config>
   <core>
     <decoration>server</decoration>
-    <gap>0</gap>
+    <gap>8</gap>
     <adaptiveSync>no</adaptiveSync>
     <reuseOutputMode>no</reuseOutputMode>
     <xwaylandPersistence>no</xwaylandPersistence>
@@ -16,9 +16,9 @@
       <showTitle>no</showTitle>
     </titlebar>
     <cornerRadius>0</cornerRadius>
-    <keepBorder>no</keepBorder>
+    <keepBorder>yes</keepBorder>
     <maximizedDecoration>titlebar</maximizedDecoration>
-    <dropShadows>no</dropShadows>
+    <dropShadows>yes</dropShadows>
     <dropShadowsOnTiled>no</dropShadowsOnTiled>
     <font name="Inter" size="10" />
     <font place="ActiveWindow" name="Inter" size="10" weight="semibold" />
@@ -49,10 +49,10 @@
       <action name="ToggleShowDesktop" />
     </keybind>
     <keybind key="W-f">
-      <action name="Maximize" direction="both" />
+      <action name="ToggleMaximize" />
     </keybind>
     <keybind key="W-Up">
-      <action name="Maximize" direction="both" />
+      <action name="ToggleMaximize" />
     </keybind>
     <keybind key="W-Left">
       <action name="SnapToRegion" region="split-left" />
@@ -134,10 +134,26 @@
   <resistance>
     <screenEdgeStrength>0</screenEdgeStrength>
     <windowEdgeStrength>0</windowEdgeStrength>
-    <unSnapThreshold>0</unSnapThreshold>
+    <unSnapThreshold>12</unSnapThreshold>
   </resistance>
 
+  <resize>
+    <drawContents>yes</drawContents>
+    <cornerRange>10</cornerRange>
+  </resize>
+
+  <snapping>
+    <range inner="12" outer="12" />
+    <cornerRange>50</cornerRange>
+    <overlay enabled="yes">
+      <delay inner="150" outer="150" />
+      <placement>below</placement>
+    </overlay>
+    <topMaximize>yes</topMaximize>
+  </snapping>
+
   <mouse>
+    <default />
     <doubleClickTime>400</doubleClickTime>
     <context name="TitleBar">
       <mousebind button="Left" action="Press">
@@ -145,46 +161,24 @@
         <action name="Raise" />
       </mousebind>
       <mousebind button="Left" action="Drag">
-        <action name="None" />
+        <action name="Move" />
       </mousebind>
       <mousebind button="Left" action="DoubleClick">
-        <action name="Maximize" direction="both" />
+        <action name="ToggleMaximize" />
       </mousebind>
     </context>
-    <context name="Frame">
-      <mousebind button="Left" action="Drag">
+    <context name="Root">
+      <mousebind direction="Up" action="Scroll">
         <action name="None" />
       </mousebind>
-    </context>
-    <context name="Client">
-      <mousebind button="Left" action="Press">
-        <action name="Focus" />
-        <action name="Raise" />
-      </mousebind>
-      <mousebind button="A-Left" action="Drag">
+      <mousebind direction="Down" action="Scroll">
         <action name="None" />
-      </mousebind>
-      <mousebind button="A-Right" action="Drag">
-        <action name="None" />
-      </mousebind>
-    </context>
-    <context name="Close">
-      <mousebind button="Left" action="Click">
-        <action name="Close" />
-      </mousebind>
-    </context>
-    <context name="Iconify">
-      <mousebind button="Left" action="Click">
-        <action name="Iconify" />
       </mousebind>
     </context>
   </mouse>
 
   <windowRules>
-    <windowRule identifier="*" type="normal" serverDecoration="yes" fixedPosition="yes" />
-    <windowRule identifier="*" type="normal">
-      <action name="Maximize" direction="both" />
-    </windowRule>
+    <windowRule identifier="*" serverDecoration="yes" />
   </windowRules>
 
   <libinput>
