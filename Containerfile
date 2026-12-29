@@ -83,15 +83,12 @@ RUN apk update && apk add --no-cache \
     gvfs-gphoto2 \
     gvfs-smb \
     udiskie \
-    chromium \
+    firefox \
     libva \
     libva-utils \
     intel-media-driver \
     mesa-va-gallium \
     ffmpeg-libs \
-    flatpak \
-    gnome-software \
-    gnome-software-plugin-flatpak \
     polkit-gnome \
     gnome-keyring \
     grim \
@@ -100,9 +97,9 @@ RUN apk update && apk add --no-cache \
 RUN mkdir -p /cache/cargo /cache/target /cache/ccache /workspace /run/host-user \
     && chmod -R 1777 /cache /run/host-user
 
-RUN mkdir -p /etc/chromium/policies/managed \
-    && ln -sfn /workspace/config/chromium/chromium.conf /etc/chromium/chromium.conf \
-    && ln -sfn /workspace/config/chromium/policies.json /etc/chromium/policies/managed/oneos.json
+RUN mkdir -p /usr/lib/firefox/distribution /usr/lib/firefox/browser/defaults/preferences \
+    && ln -sfn /workspace/config/firefox/policies.json /usr/lib/firefox/distribution/policies.json \
+    && ln -sfn /workspace/config/firefox/oneos-prefs.js /usr/lib/firefox/browser/defaults/preferences/oneos.js
 
 ENV LANG=en_US.UTF-8 \
     MUSL_LOCPATH=/usr/share/i18n/locales/musl \
@@ -112,7 +109,7 @@ ENV LANG=en_US.UTF-8 \
     CARGO_TARGET_DIR=/cache/target \
     CCACHE_DIR=/cache/ccache \
     XDG_CONFIG_HOME=/workspace/config \
-    XDG_DATA_DIRS=/var/lib/flatpak/exports/share:/workspace/share:/workspace/build/share:/usr/local/share:/usr/share \
+    XDG_DATA_DIRS=/workspace/share:/workspace/build/share:/usr/local/share:/usr/share \
     XDG_CURRENT_DESKTOP=OneOS:wlroots
 
 WORKDIR /workspace

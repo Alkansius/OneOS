@@ -1,9 +1,9 @@
 #!/bin/sh
 # OneOS System & GitHub OTA Updater.
 # Syncs OneOS configs, scripts, themes, greeter, Plymouth splash logo, and
-# verified prebuilt Alpine 3.25 (musl) binaries from GitHub (ota-latest),
+# verified prebuilt Alpine 3.25 (musl) binaries from GitHub (ota-latest), and
 # upgrades Alpine system packages via locked /sbin/apk (rebuilding disk
-# initramfs automatically on kernel or splash changes), and updates Flatpaks.
+# initramfs automatically on kernel or splash changes).
 
 set -eu
 
@@ -32,14 +32,14 @@ usage() {
 Usage: oneos-update [OPTIONS]
 
 Check for and install OneOS updates from GitHub (configs, scripts, prebuilt
-musl binaries), Alpine Linux system packages (/sbin/apk), and Flatpak (Flathub).
+musl binaries) and Alpine Linux system packages (/sbin/apk).
 
 Options:
   --check            Check for available updates without installing
   --auto             Background OTA mode (disk-installed systems only)
   --from-dir <DIR>   Install prebuilt musl binaries from local directory DIR
   --no-apk           Skip Alpine /sbin/apk system package upgrade
-  --no-flatpak       Skip Flatpak application updates
+  --no-flatpak       Legacy no-op (Flatpak has been removed from OneOS)
   --no-bins          Skip updating OneOS / EON Connect / EON Music binaries
   --no-restart       Do not reload oneos-home / eon-connect after updating
   --pause            Wait for Enter before exiting (used by Settings / shortcut)
@@ -384,12 +384,31 @@ sync_oneos_files_from_repo() {
         install -m 0644 "$ic" "/usr/share/icons/hicolor/scalable/apps/$(basename "$ic")"
     done
 
-    # Chromium managed config & VA-API defaults
-    if [ -d "${src}/config/chromium" ]; then
-        mkdir -p /etc/chromium/policies/managed
-        [ -f "${src}/config/chromium/chromium.conf" ] && install -m 0644 "${src}/config/chromium/chromium.conf" /etc/chromium/chromium.conf
-        [ -f "${src}/config/chromium/policies.json" ] && install -m 0644 "${src}/config/chromium/policies.json" /etc/chromium/policies/managed/oneos.json
+    # Firefox defaults (Native Wayland + VA-API + low-RAM tuning for old/weak hardware)
+    if [ -d "${src}/config/firefox" ]; then
+        mkdir -p /usr/lib/firefox/distribution /usr/lib/firefox/browser/defaults/preferences
+        [ -f "${src}/config/firefox/policies.json" ] && install -m 0644 "${src}/config/firefox/policies.json" /usr/lib/firefox/distribution/policies.json
+        [ -f "${src}/config/firefox/oneos-prefs.js" ] && install -m 0644 "${src}/config/firefox/oneos-prefs.js" /usr/lib/firefox/browser/defaults/preferences/oneos.js
     fi
+
+    # Remove stale Flatpak & Chromium policy files on upgraded systems
+    rm -f /etc/polkit-1/rules.d/50-flatpak.rules /etc/chromium/policies/managed/oneos.json
+    if [ -f /etc/environment ]; then
+        sed -i 's|/var/lib/flatpak/exports/share:||g' /etc/environment 2>/dev/null || true
+    fi
+
+    # Keep /usr/local/bin/apk guard wrapper aligned with pure native Alpine OTA policy
+    mkdir -p /usr/local/bin
+    cat > /usr/local/bin/apk <<'EOF_APK_GUARD'
+#!/bin/sh
+echo "OneOS: Direct user package installs via apk are disabled." >&2
+echo "OneOS uses a curated native Alpine app set managed via OTA updates." >&2
+echo "To update the system, run:" >&2
+echo "  doas oneos-update" >&2
+echo "or open Settings -> System -> Update System." >&2
+exit 1
+EOF_APK_GUARD
+    chmod 0755 /usr/local/bin/apk
 
     # Portals & WirePlumber Bluetooth HFP defaults
     if [ -f "${src}/config/xdg-desktop-portal/portals.conf" ]; then
@@ -474,14 +493,23 @@ sync_oneos_files_from_repo() {
         fi
     done
 
-    # Ensure Nautilus thumbnailers, Online Accounts, Bluetooth tools & htop exist on existing installs.
+    # Migrate existing installs to pure native Alpine (drop Flatpak/GNOME Software/Chromium, ensure Firefox & legacy firmware).
     if [ -x "$APK_BIN" ]; then
+        remove_pkgs=""
+        for old_pkg in gnome-software-plugin-flatpak gnome-software flatpak chromium; do
+            "$APK_BIN" info -e "$old_pkg" >/dev/null 2>&1 && remove_pkgs="${remove_pkgs} ${old_pkg}"
+        done
+        if [ -n "$remove_pkgs" ]; then
+            log "Removing deprecated packages:${remove_pkgs}"
+            # shellcheck disable=SC2086
+            "$APK_BIN" del $remove_pkgs >/dev/null 2>&1 || true
+        fi
         missing_pkgs=""
-        for pkg in glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server htop bluez-btmon bluez-hid2hci pipewire-spa-bluez pulseaudio-utils; do
+        for pkg in firefox linux-firmware-nvidia linux-firmware-ath9k_htc glycin-thumbnailer glycin-heif glycin-jxl ffmpegthumbnailer bubblewrap gnome-online-accounts gnome-control-center evolution-data-server htop bluez-btmon bluez-hid2hci pipewire-spa-bluez pulseaudio-utils; do
             "$APK_BIN" info -e "$pkg" >/dev/null 2>&1 || missing_pkgs="${missing_pkgs} ${pkg}"
         done
         if [ -n "$missing_pkgs" ]; then
-            log "Installing missing thumbnailer / Online Accounts / Bluetooth / htop packages:${missing_pkgs}"
+            log "Installing missing native OneOS packages:${missing_pkgs}"
             # shellcheck disable=SC2086
             "$APK_BIN" add --no-cache $missing_pkgs >/dev/null 2>&1 || true
         fi
@@ -493,9 +521,10 @@ sync_oneos_files_from_repo() {
         python3 "${src}/scripts/debrand-apps.py" /usr/share/applications /usr/share/applications >/dev/null 2>&1 || true
     fi
 
-    # Ensure Google OAuth2 callback handlers stay mapped to GOA without clobbering user MIME choices.
+    # Migrate Chromium MIME associations to Firefox and ensure Google OAuth2 callback handlers stay mapped.
     for mfile in /etc/skel/.config/mimeapps.list /home/*/.config/mimeapps.list; do
         [ -f "$mfile" ] || continue
+        sed -i 's/chromium\.desktop/firefox.desktop/g' "$mfile" 2>/dev/null || true
         for mline in \
             'x-scheme-handler/goa-oauth2=org.gnome.OnlineAccounts.OAuth2.desktop' \
             'x-scheme-handler/com.googleusercontent.apps.44438659992-7kgjeitenc16ssihbtdjbgguch7ju55s=org.gnome.OnlineAccounts.OAuth2.desktop'; do
@@ -592,10 +621,6 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
         else
             printf '\nAlpine system updates: checked automatically with root privileges during Update System.\n'
         fi
-    fi
-    if [ "$SKIP_FLATPAK" -eq 0 ] && command -v flatpak >/dev/null 2>&1; then
-        printf '\nFlatpak pending updates:\n'
-        flatpak remote-ls --updates 2>/dev/null || true
     fi
     pause_if_requested
     exit 0
@@ -749,16 +774,7 @@ if [ "$NEED_INITRAMFS" -eq 1 ] && [ -x /usr/share/mkinitfs/initramfs-eon-disk ] 
     fi
 fi
 
-# 6. Flatpak application updates
-if [ "$SKIP_FLATPAK" -eq 0 ] && command -v flatpak >/dev/null 2>&1; then
-    log "Checking Flatpak updates..."
-    if flatpak remote-ls --updates 2>/dev/null | grep -q .; then
-        flatpak update -y --noninteractive || true
-        UPDATED_ITEMS="${UPDATED_ITEMS} flatpak"
-    fi
-fi
-
-# 7. Hot-reload updated session daemons
+# 6. Hot-reload updated session daemons
 if [ "$NEED_SHELL_RELOAD" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
     log "Reloading OneOS session daemons..."
     reload_oneos_sessions

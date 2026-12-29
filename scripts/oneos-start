@@ -27,8 +27,16 @@ fi
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP="OneOS:wlroots"
 export XDG_SESSION_DESKTOP="OneOS"
-export XDG_DATA_DIRS="/var/lib/flatpak/exports/share:${HOME}/.local/share/flatpak/exports/share:/usr/local/share:/usr/share"
+export XDG_DATA_DIRS="/usr/local/share:/usr/share"
 export MOZ_ENABLE_WAYLAND=1
+if [ -z "${GSK_RENDERER:-}" ]; then
+    if ls /dev/dri/renderD* >/dev/null 2>&1; then
+        export GSK_RENDERER=ngl
+    else
+        export GSK_RENDERER=cairo
+        export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+    fi
+fi
 export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
 export AMD_VULKAN_ICD="${AMD_VULKAN_ICD:-RADV}"
 export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
@@ -54,14 +62,6 @@ elif command -v pipewire >/dev/null 2>&1; then
     (pipewire >/dev/null 2>&1 &)
     (sleep 0.3 && wireplumber >/dev/null 2>&1 &)
     (sleep 0.4 && pipewire-pulse >/dev/null 2>&1 &)
-fi
-
-# Resident Wayland session locker daemon
-if [ -x /usr/libexec/eon-greeter ] && [ -r /usr/lib/libgtk4-layer-shell.so.0 ]; then
-    (
-        LD_PRELOAD="/usr/lib/libgtk4-layer-shell.so.0${LD_PRELOAD:+:$LD_PRELOAD}" \
-            /usr/libexec/eon-greeter --locker >/dev/null 2>&1 &
-    )
 fi
 
 FRAME_BIN="/usr/bin/eon-frame"

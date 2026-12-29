@@ -415,7 +415,7 @@ pub fn build_system_panel() -> GtkBox {
         make_info_row("Last Sync", &last_sync),
         make_row_with_widget(
             "OneOS OTA Update",
-            Some("Sync OneOS from GitHub, Alpine packages, and Flatpak apps"),
+            Some("Sync OneOS from GitHub and Alpine system updates"),
             &upd_btns,
         ),
     ]));
@@ -450,17 +450,12 @@ pub fn build_system_panel() -> GtkBox {
     usage_btn.add_css_class("eon-btn");
     usage_btn.connect_clicked(|_| spawn_detached("baobab", &[]));
 
-    let store_btn = Button::with_label(tr("App Store"));
-    store_btn.add_css_class("eon-btn-primary");
-    store_btn.connect_clicked(|_| spawn_detached("gnome-software", &[]));
-
     tools.append(&disks_btn);
     tools.append(&usage_btn);
-    tools.append(&store_btn);
 
     page.append(&make_card(vec![make_row_with_widget(
         "Utilities",
-        Some("Manage drives, storage usage, and Flatpak apps"),
+        Some("Manage drives and storage usage"),
         &tools,
     )]));
 

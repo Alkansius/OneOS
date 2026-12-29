@@ -41,7 +41,8 @@ export ONEOS_DEV=1
 export XDG_SESSION_TYPE="wayland"
 export XDG_CURRENT_DESKTOP="OneOS:wlroots"
 export XDG_CONFIG_HOME="/workspace/config"
-export XDG_DATA_DIRS="/var/lib/flatpak/exports/share:/workspace/share:/workspace/build/share:/usr/local/share:/usr/share"
+export XDG_DATA_DIRS="/workspace/share:/workspace/build/share:/usr/local/share:/usr/share"
+export GSK_RENDERER="${GSK_RENDERER:-ngl}"
 unset GTK_THEME
 export MOZ_ENABLE_WAYLAND=1
 if [ -z "${TZ:-}" ]; then

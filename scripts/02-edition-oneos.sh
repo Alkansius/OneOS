@@ -3,8 +3,8 @@
 #   - EON Frame (patched labwc 0.20.3) — Fullscreen + 2-way/4-way split screen ONLY, zero floating windows
 #   - oneos-home (Rust/GTK4/gtk4-layer-shell) — iPhone-style desktop app grid, Spotlight search & wallpaper
 #   - ZERO panels, ZERO docks, ZERO status bars (Ubuntu Frame visual purity)
-#   - Stock apps: Chromium, Nautilus (Files), Ptyxis (Terminal), EON Settings, Software (Flatpak)
-#   - Flatpak-only user apps: /sbin/apk locked to 0700 root:root, doas denies :wheel apk, guard wrapper
+#   - Stock apps (pure native Alpine): Firefox, Nautilus (Files), Ptyxis (Terminal), Text Editor, Calendar, Clocks, EON Music, Showtime, Loupe, Papers, EON Settings, EON Phone
+#   - Locked apk (OTA updates only): /sbin/apk locked to 0700 root:root, doas denies :wheel apk, guard wrapper guides to oneos-update
 
 set -euo pipefail
 
@@ -38,13 +38,14 @@ del_rc_service() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Chromium, Nautilus, Ptyxis & Flatpak
+# 1. Install Minimal OneOS Wayland/GTK4 Runtime, Firefox, Nautilus, Ptyxis & Native Alpine Apps
 # ---------------------------------------------------------------------------
-step "02.1: Installing OneOS runtime dependencies, Chromium, Nautilus, Ptyxis, and Flatpak Store"
+step "02.1: Installing OneOS runtime dependencies, Firefox, Nautilus, Ptyxis, and native Alpine apps"
 
 for old_pkg in \
     gdm gdm-openrc gnome-shell gnome-session \
     thunar thunar-volman thunar-archive-plugin tumbler foot epiphany \
+    chromium flatpak gnome-software gnome-software-plugin-flatpak \
     cosmic-session cosmic-greeter cosmic-greeter-openrc cosmic-comp \
     seatd seatd-openrc; do
     if chroot_exec apk info -e "$old_pkg" >/dev/null 2>&1; then
@@ -93,7 +94,7 @@ chroot_exec apk add --no-cache \
     wlr-randr \
     power-profiles-daemon \
     accountsservice \
-    chromium \
+    firefox \
     libva \
     libva-utils \
     intel-media-driver \
@@ -146,10 +147,7 @@ chroot_exec apk add --no-cache \
     gst-plugins-good \
     gst-plugins-bad \
     gst-plugins-ugly \
-    gst-libav \
-    flatpak \
-    gnome-software \
-    gnome-software-plugin-flatpak
+    gst-libav
 
 # Keep only English and supported European/Eurasian locale trees to keep the ISO lean.
 if [ -d "${ROOTFS}/usr/share/locale" ]; then
@@ -227,10 +225,10 @@ for svg_icon in "${PROJECT_DIR}/share/icons/hicolor/scalable/apps/"*.svg; do
 done
 chroot_exec gtk4-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
 
-# Chromium defaults (Native Wayland + VA-API hardware decode + PipeWire)
-mkdir -p "${ROOTFS}/etc/chromium/policies/managed"
-install -m 0644 "${PROJECT_DIR}/config/chromium/chromium.conf" "${ROOTFS}/etc/chromium/chromium.conf"
-install -m 0644 "${PROJECT_DIR}/config/chromium/policies.json" "${ROOTFS}/etc/chromium/policies/managed/oneos.json"
+# Firefox defaults (Native Wayland + VA-API + low-RAM tuning for old/weak hardware)
+mkdir -p "${ROOTFS}/usr/lib/firefox/distribution" "${ROOTFS}/usr/lib/firefox/browser/defaults/preferences"
+install -m 0644 "${PROJECT_DIR}/config/firefox/policies.json" "${ROOTFS}/usr/lib/firefox/distribution/policies.json"
+install -m 0644 "${PROJECT_DIR}/config/firefox/oneos-prefs.js" "${ROOTFS}/usr/lib/firefox/browser/defaults/preferences/oneos.js"
 
 # EON-Dark labwc theme (exact EON OS Obsidian + Cyan look)
 cp -a "${PROJECT_DIR}/share/themes/EON-Dark/labwc/." "${ROOTFS}/usr/share/themes/EON-Dark/labwc/"
@@ -410,7 +408,7 @@ sed -i '/^GTK_THEME=/d' "${ROOTFS}/etc/environment"
 for kv in \
     'XDG_SESSION_TYPE=wayland' \
     'XDG_CURRENT_DESKTOP=OneOS:wlroots' \
-    'XDG_DATA_DIRS=/var/lib/flatpak/exports/share:/usr/local/share:/usr/share' \
+    'XDG_DATA_DIRS=/usr/local/share:/usr/share' \
     'MOZ_ENABLE_WAYLAND=1' \
     'XCURSOR_THEME=breeze_cursors' \
     'XCURSOR_SIZE=20' \
@@ -426,9 +424,9 @@ for kv in \
 done
 
 # ---------------------------------------------------------------------------
-# 4. Installer, App Debranding, OS Identity & Flathub Setup
+# 4. Installer, App Debranding & OS Identity
 # ---------------------------------------------------------------------------
-step "02.4: Installing OneOS installer, Flathub remote, and /etc/os-release"
+step "02.4: Installing OneOS installer, app metadata, and /etc/os-release"
 
 INSTALLER_SRC="${PROJECT_DIR}/installer"
 if [ -d "$INSTALLER_SRC" ]; then
@@ -444,11 +442,6 @@ if [ -d "$INSTALLER_SRC" ]; then
     install -m 0644 "${INSTALLER_SRC}/org.eonos.installer.policy" "${ROOTFS}/usr/share/polkit-1/actions/org.eonos.installer.policy"
     install -m 0644 "${INSTALLER_SRC}/52-eon-installer.rules" "${ROOTFS}/etc/polkit-1/rules.d/52-eon-installer.rules"
     install -m 0644 "${INSTALLER_SRC}/eon-installer.desktop" "${ROOTFS}/usr/share/applications/eon-installer.desktop"
-fi
-
-if chroot_exec command -v flatpak >/dev/null 2>&1; then
-    chroot_exec dbus-run-session -- \
-        flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
 fi
 
 if [ -f "${PROJECT_DIR}/scripts/debrand-apps.py" ] && command -v python3 >/dev/null 2>&1; then
@@ -482,9 +475,9 @@ EOF
 chmod 0644 "${ROOTFS}/etc/os-release"
 
 # ---------------------------------------------------------------------------
-# 5. Lock Down apk (Flatpak-Only User Applications Policy)
+# 5. Lock Down apk (OTA-Only System Updates Policy)
 # ---------------------------------------------------------------------------
-step "02.5: Enforcing Flatpak-only user app policy (locking /sbin/apk)"
+step "02.5: Enforcing OTA-only apk policy (locking /sbin/apk)"
 
 if [ -f "${ROOTFS}/sbin/apk" ]; then
     chown 0:0 "${ROOTFS}/sbin/apk"
@@ -507,10 +500,11 @@ chroot_exec doas -C /etc/doas.d/doas.conf
 mkdir -p "${ROOTFS}/usr/local/bin"
 cat > "${ROOTFS}/usr/local/bin/apk" <<'EOF'
 #!/bin/sh
-echo "OneOS: User package installs via apk are disabled." >&2
-echo "Please install apps via Flatpak instead:" >&2
-echo "  flatpak install flathub <app-id>" >&2
-echo "or open Software (Flatpak Store) from the home screen." >&2
+echo "OneOS: Direct user package installs via apk are disabled." >&2
+echo "OneOS uses a curated native Alpine app set managed via OTA updates." >&2
+echo "To update the system, run:" >&2
+echo "  doas oneos-update" >&2
+echo "or open Settings -> System -> Update System." >&2
 exit 1
 EOF
 chmod 0755 "${ROOTFS}/usr/local/bin/apk"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage 01: Eon OS Core Base Layer (Alpine 3.25, Kernel 7.3, OpenRC, GPU/VA-API,
-# Performance & Security Tuning, Limine, Plymouth, NetworkManager, PipeWire, Flatpak+Bazaar).
+# Performance & Security Tuning, Limine, Plymouth, NetworkManager, PipeWire, Native Alpine Apps).
 
 set -euo pipefail
 
@@ -63,8 +63,10 @@ chroot_exec apk add --no-cache \
     linux-firmware-rtw89 \
     linux-firmware-brcm \
     linux-firmware-ath10k \
+    linux-firmware-ath9k_htc \
     linux-firmware-mediatek \
     linux-firmware-intel \
+    linux-firmware-nvidia \
     mkinitfs \
     zstd \
     eudev \
@@ -191,7 +193,6 @@ chroot_exec apk add --no-cache \
     pipewire-spa-bluez \
     wireplumber \
     wireplumber-logind \
-    flatpak \
     xdg-desktop-portal \
     xdg-desktop-portal-gtk \
     libnotify
@@ -343,6 +344,7 @@ vm.swappiness=180
 vm.page-cluster=0
 vm.vfs_cache_pressure=50
 vm.dirty_background_ratio=5
+vm.dirty_ratio=10
 EOF
 chmod 0644 "${ROOTFS}/etc/sysctl.d/99-eon-performance.conf"
 
@@ -1013,30 +1015,11 @@ EOF
 chmod 0644 "${ROOTFS}/etc/xdg/autostart/eon-pipewire.desktop"
 
 # ---------------------------------------------------------------------------
-# 8. Flatpak, Flathub Repository & Polkit Rules
+# 8. Polkit Rules
 # ---------------------------------------------------------------------------
-step "01.8: Configuring Flathub repository via dbus-run-session and Polkit rules"
-
-chroot_exec dbus-run-session -- sh -ec '
-    flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    if flatpak info --system io.github.kolunmi.Bazaar >/dev/null 2>&1; then
-        flatpak uninstall --system -y --noninteractive io.github.kolunmi.Bazaar || true
-        flatpak uninstall --system --unused -y --noninteractive || true
-    fi
-    flatpak update --system --appstream -y --noninteractive || true
-'
+step "01.8: Configuring Polkit rules for network, Bluetooth, storage, and power"
 
 mkdir -p "${ROOTFS}/etc/polkit-1/rules.d"
-cat > "${ROOTFS}/etc/polkit-1/rules.d/50-flatpak.rules" <<'EOF'
-/* Allow Eon OS desktop users to manage system-wide Flatpak apps without prompts. */
-polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.freedesktop.Flatpak.") === 0 &&
-        subject.isInGroup("users")) {
-        return polkit.Result.YES;
-    }
-});
-EOF
-chmod 0644 "${ROOTFS}/etc/polkit-1/rules.d/50-flatpak.rules"
 
 cat > "${ROOTFS}/etc/polkit-1/rules.d/51-network-power.rules" <<'EOF'
 /* Allow Eon OS desktop users and greeter session to manage network, Bluetooth, storage, and power actions seamlessly. */

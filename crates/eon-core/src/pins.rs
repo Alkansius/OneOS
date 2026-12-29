@@ -9,7 +9,7 @@ use gtk4::gio;
 use gtk4::gio::prelude::AppInfoExt;
 
 pub const DEFAULT_PINS: &[&str] = &[
-    "chromium.desktop",
+    "firefox.desktop",
     "org.gnome.Nautilus.desktop",
     "org.gnome.Ptyxis.desktop",
 ];

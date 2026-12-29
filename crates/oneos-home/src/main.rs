@@ -1,7 +1,7 @@
 //! OneOS Home: minimalist desktop home screen with:
 //! - Desktop-only top status strip (time, date, layout badge, Wi-Fi/BT/Volume/Battery)
 //! - 3:4 frosted EON OS widget frames (left: CPU / RAM / Internet speed; right: open slot)
-//! - 7-column circular app grid (native, Flatpak, and Chromium/browser PWAs)
+//! - 7-column circular app grid (native Alpine apps and web apps)
 //! - EON OS glowing circular ring indicators for running, minimized, and split-screen apps
 //! - Hidden-by-default type-to-search Spotlight pill
 //! - Multi-monitor fullscreen wallpaper & live GSettings -> EON Frame (`labwc`) sync bridge
@@ -200,35 +200,18 @@ fn xdg_config_home() -> PathBuf {
 }
 
 fn user_pwa_app_dirs() -> Vec<PathBuf> {
-    let home = home_dir();
-    vec![
-        xdg_data_home().join("applications"),
-        home.join(".var/app/org.chromium.Chromium/data/applications"),
-        home.join(".var/app/com.google.Chrome/data/applications"),
-        home.join(".var/app/com.brave.Browser/data/applications"),
-        home.join(".var/app/com.microsoft.Edge/data/applications"),
-    ]
+    vec![xdg_data_home().join("applications")]
 }
 
 fn extra_app_watch_dirs() -> Vec<PathBuf> {
-    let mut dirs = user_pwa_app_dirs();
-    dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
-    dirs.push(xdg_data_home().join("flatpak/exports/share/applications"));
-    dirs
+    user_pwa_app_dirs()
 }
 
 fn register_icon_search_paths(theme: &gtk4::IconTheme) {
-    let home = home_dir();
     let candidates = [
         PathBuf::from("/workspace/build/share/icons"),
         PathBuf::from("/workspace/share/icons"),
         xdg_data_home().join("icons"),
-        xdg_data_home().join("flatpak/exports/share/icons"),
-        PathBuf::from("/var/lib/flatpak/exports/share/icons"),
-        home.join(".var/app/org.chromium.Chromium/data/icons"),
-        home.join(".var/app/com.google.Chrome/data/icons"),
-        home.join(".var/app/com.brave.Browser/data/icons"),
-        home.join(".var/app/com.microsoft.Edge/data/icons"),
     ];
     for dir in candidates {
         if dir.is_dir() {
@@ -1805,7 +1788,7 @@ impl HomeGrid {
         let mut seen_names = HashSet::new();
         let mut items: Vec<GridItem> = Vec::new();
 
-        // 1. Browser PWA desktop entries (native + Flatpak Chromium/Chrome/Brave/Edge)
+        // 1. User web-app desktop entries (~/.local/share/applications)
         for dir in user_pwa_app_dirs() {
             let Ok(rd) = fs::read_dir(&dir) else {
                 continue;
@@ -1838,7 +1821,7 @@ impl HomeGrid {
             }
         }
 
-        // 2. Standard XDG + Flatpak applications from GIO
+        // 2. Standard XDG native Alpine applications from GIO
         for info in gio::AppInfo::all() {
             if !info.should_show() {
                 continue;
@@ -1854,7 +1837,8 @@ impl HomeGrid {
                     | "org.gnome.snapshot.desktop"
                     | "org.gnome.baobab.desktop"
                     | "org.gnome.diskutility.desktop"
-                    | "org.gnome.texteditor.desktop"
+                    | "org.gnome.software.desktop"
+                    | "chromium.desktop"
                     | "org.gnome.settings.desktop"
                     | "org.eonos.screenshot.desktop"
                     | "htop.desktop"
@@ -2340,7 +2324,7 @@ fn build_ui(app: &adw::Application) {
             grid_acc.queue_ring_redraws();
         });
 
-        // Live app grid refresh (Flatpak + Chromium/browser PWAs)
+        // Live app grid refresh (native Alpine + user web apps)
         let pending_reload = Rc::new(RefCell::new(None::<glib::SourceId>));
         let schedule_reload = {
             let grid_r = grid.clone();

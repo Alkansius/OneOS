@@ -742,7 +742,7 @@ pub fn build_applications_panel() -> GtkBox {
     page.append(&make_group_title("Default Applications"));
 
     let slots: &[(&str, &str, &str)] = &[
-        ("Web Browser", "x-scheme-handler/https", "chromium.desktop"),
+        ("Web Browser", "x-scheme-handler/https", "firefox.desktop"),
         ("File Manager", "inode/directory", "org.gnome.Nautilus.desktop"),
         ("Text Editor", "text/plain", "org.gnome.TextEditor.desktop"),
         ("Music Player", "audio/mpeg", "io.bassi.Amberol.desktop"),

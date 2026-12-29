@@ -79,7 +79,7 @@
       <action name="Execute" command="nautilus" />
     </keybind>
     <keybind key="W-b">
-      <action name="Execute" command="chromium" />
+      <action name="Execute" command="firefox" />
     </keybind>
     <keybind key="W-q">
       <action name="Close" />

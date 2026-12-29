@@ -14,6 +14,14 @@ export WLR_LIBINPUT_NO_DEVICES="${WLR_LIBINPUT_NO_DEVICES:-1}"
 export GDK_BACKEND=wayland
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP="OneOS:wlroots"
+if [ -z "${GSK_RENDERER:-}" ]; then
+    if ls /dev/dri/renderD* >/dev/null 2>&1; then
+        export GSK_RENDERER=ngl
+    else
+        export GSK_RENDERER=cairo
+        export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+    fi
+fi
 export XCURSOR_THEME="${XCURSOR_THEME:-breeze_cursors}"
 export XCURSOR_SIZE="${XCURSOR_SIZE:-20}"
 unset GTK_THEME

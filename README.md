@@ -8,14 +8,15 @@ Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EON
 - **Compositor (`build/bin/eon-frame`):** Patched `labwc 0.20.3` with the `EON-Dark` Obsidian+Cyan theme and animations. Every normal window opens **edge-to-edge Fullscreen** and can only switch between **Fullscreen**, **2-way Split Screen**, and **4-way Split Screen** (`fixedPosition="yes"`, dragging/floating disabled).
 - **Home Shell (`crates/oneos-home`):** Single lightweight Rust/GTK4/`gtk4-layer-shell` daemon on `Layer::Background`:
   - Fullscreen wallpaper + live `GSettings` → `labwc` sync bridge (`libinput`, XKB, cursor, accent color, Ambience blur).
-  - Centered iPhone SpringBoard-style app grid populated live from `.desktop`, Flatpak apps, and browser PWAs (`~/.local/share/applications` + Flatpak Chromium/Chrome/Brave/Edge web app dirs via `gio::AppInfoMonitor` & `gio::FileMonitor`).
+  - Centered iPhone SpringBoard-style app grid populated live from native Alpine `.desktop` entries and browser web apps (`~/.local/share/applications` via `gio::AppInfoMonitor` & `gio::FileMonitor`).
   - Bottom Spotlight search pill (live filter, `Enter` to launch, `Esc` to clear).
-- **Flatpak-Only User Apps:** Flathub preconfigured system-wide with Software (`gnome-software` + `gnome-software-plugin-flatpak`). `/sbin/apk` is locked to `0700 root:root`, `doas` denies `:wheel` access to `apk`, and `/usr/local/bin/apk` guides users to Flatpak.
+- **Pure Native Alpine (No Flatpak):** Flatpak and GNOME Software are removed to minimize RAM, disk, and runtime overhead on weak and legacy hardware. `/sbin/apk` stays locked (`0700 root:root`) and `doas` denies `:wheel` direct `apk` access — system updates run strictly via OTA (`doas oneos-update` or Settings → System → Update System).
+- **Old & Weak Hardware Tuning:** Automatic `GSK_RENDERER=ngl` (with `cairo` + `WLR_RENDERER=pixman` fallback when no DRM render node exists), on-demand screen locker (saves ~80–120 MB idle RAM), ZRAM (`zstd`), legacy NVIDIA/Atheros firmware, `vm.dirty_ratio=10`, and capped Firefox process/disk cache footprint.
 - **Icons:** **Fluent icon pack only** (`Fluent-dark`).
-- **Stock Apps (matching EON OS + lightweight core):**
-  - **Chromium** (browser, native Wayland + VA-API), **Nautilus** (file manager), **Ptyxis** (terminal)
-  - **EON Music** (`eon-music` / Amberol fork), **Showtime** (Videos), **Loupe** (Photos), **Papers** (Documents), **Snapshot** (Camera), **Satty** (Screenshot annotation)
-  - **Text Editor**, **Calendar**, **Clocks**, **Disks**, **Disk Usage**, **Archives**, **EON Settings**, **EON Phone**, **EON Connect** (optional), and **Software** (Flatpak Store)
+- **Curated Native Alpine Apps:**
+  - **Firefox** (browser, native Wayland + VA-API + low-RAM defaults), **Nautilus** (Files), **Ptyxis** (Terminal), **Text Editor**
+  - **Calendar**, **Clocks**, **EON Music** (`eon-music` / Amberol fork), **Showtime** (Videos), **Loupe** (Photos), **Papers** (Documents)
+  - **EON Settings**, **EON Phone** (`eon-phone` for EON Connect)
 - **Weather Widget (`crates/oneos-home/src/weather.rs`):** Default fallback inside the right frosted desktop frame when there are no active notifications or MPRIS playback (free keyless Open-Meteo API + IP geolocation). Override location via `~/.config/oneos/weather.conf`:
   ```ini
   city=Kyiv
@@ -34,7 +35,7 @@ Minimalist Alpine Linux 3.25 (`musl`) Wayland operating system forked from **EON
 | `Alt + Tab` / `Alt + Shift + Tab` | Switch windows (thumbnail OSD) |
 | `Super + Return` | Open Ptyxis terminal |
 | `Super + E` | Open Nautilus file manager |
-| `Super + B` | Open Chromium browser |
+| `Super + B` | Open Firefox browser |
 | `Super + Q` | Close focused window |
 | `Super + Down` | Minimize focused window |
 | `Super + L` / `Super + Esc` | Lock screen |
