@@ -103,7 +103,7 @@ button.oneos-power-btn:hover .oneos-status-icon {
     color: #fecaca;
 }
 
-/* Center desktop stage: unified top dashboard card above unified frosted 7-col app grid panel */
+/* Center desktop stage: unified top dashboard card above unified frosted 4-col app grid panel */
 .oneos-center-stage {
     padding: 0 0 18px 0;
     transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -189,7 +189,7 @@ button.oneos-power-btn:hover .oneos-status-icon {
     color: rgba(148, 163, 184, 0.80);
 }
 
-/* Unified frosted dark-glass container around the 7-column app grid */
+/* Unified frosted dark-glass container around the 4-column app grid */
 .oneos-apps-panel {
     border-radius: 10px;
     background-color: rgba(8, 13, 19, 0.30);
@@ -200,7 +200,7 @@ button.oneos-power-btn:hover .oneos-status-icon {
     );
     border: 1px solid rgba(255, 255, 255, 0.09);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
-    padding: 20px 24px 16px 24px;
+    padding: 18px 36px 16px 36px;
 }
 
 .oneos-center-stage.is-split-picker .oneos-apps-panel {
@@ -220,7 +220,7 @@ button.oneos-power-btn:hover .oneos-status-icon {
 }
 
 .oneos-home-grid {
-    padding: 4px 0 12px 0;
+    padding: 4px 0 4px 0;
 }
 
 .oneos-home-empty {

@@ -1,7 +1,7 @@
 //! OneOS Home: minimalist desktop home screen with:
 //! - Desktop-only top status strip (time, date, layout badge, Wi-Fi/BT/Volume/Battery)
 //! - 3:4 frosted EON OS widget frames (left: CPU / RAM / Internet speed; right: open slot)
-//! - 7-column circular app grid (native Alpine apps and web apps)
+//! - 4-column circular app grid (native Alpine apps and web apps)
 //! - EON OS glowing circular ring indicators for running, minimized, and split-screen apps
 //! - Hidden-by-default type-to-search Spotlight pill
 //! - Multi-monitor fullscreen wallpaper & live GSettings -> EON Frame (`labwc`) sync bridge
@@ -1106,9 +1106,9 @@ impl HomeGrid {
     ) -> Self {
         let flow = FlowBox::builder()
             .homogeneous(true)
-            .min_children_per_line(7)
-            .max_children_per_line(7)
-            .column_spacing(18)
+            .min_children_per_line(4)
+            .max_children_per_line(4)
+            .column_spacing(28)
             .row_spacing(22)
             .selection_mode(SelectionMode::None)
             .halign(Align::Fill)
@@ -1141,6 +1141,8 @@ impl HomeGrid {
 
         let app_scroll_content = gtk4::Box::new(Orientation::Vertical, 0);
         app_scroll_content.set_hexpand(true);
+        app_scroll_content.set_vexpand(true);
+        app_scroll_content.set_valign(Align::Center);
         app_scroll_content.append(&flow);
         app_scroll_content.append(&empty_label);
 
@@ -1555,9 +1557,9 @@ impl HomeGrid {
                 self.stage.set_valign(Align::Center);
                 self.apps_panel.set_vexpand(false);
                 self.apps_panel.set_size_request(-1, self.apps_panel_h);
-                self.flow.set_min_children_per_line(7);
-                self.flow.set_max_children_per_line(7);
-                self.flow.set_column_spacing(18);
+                self.flow.set_min_children_per_line(4);
+                self.flow.set_max_children_per_line(4);
+                self.flow.set_column_spacing(28);
                 self.flow.set_row_spacing(22);
                 let g_pub = self.clone();
                 glib::timeout_add_local_once(Duration::from_millis(120), move || {
@@ -1667,7 +1669,7 @@ impl HomeGrid {
         label.set_halign(Align::Center);
         label.set_justify(gtk4::Justification::Center);
         label.set_ellipsize(pango::EllipsizeMode::End);
-        label.set_max_width_chars(12);
+        label.set_max_width_chars(18);
         label.set_lines(1);
 
         let vbox = gtk4::Box::new(Orientation::Vertical, 6);
@@ -2100,7 +2102,7 @@ fn create_background_window(
             .filter(|&(w, h)| w > 0 && h > 0)
             .unwrap_or((1280, 720));
         let stage_w = ((mon_w as f64 * 0.62).round() as i32).clamp(840, 1080);
-        let apps_panel_h = ((mon_h as f64 * 0.48).round() as i32).clamp(340, 490);
+        let apps_panel_h = ((mon_h as f64 * 0.50).round() as i32).clamp(380, 490);
         let strip = build_top_strip();
         let grid = HomeGrid::new(&win, tracker, &strip, stage_w, apps_panel_h);
         let overlay = Overlay::new();
